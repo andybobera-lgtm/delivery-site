@@ -159,7 +159,6 @@ module.exports = function setupSeo(app, opts) {
         '@id': SITE + '/#restaurant',
         name: BRAND,
         url: SITE + '/',
-        image: cover,
         logo: SITE + '/images/logo.png',
         telephone: PHONE,
         description: homeDesc,
@@ -196,6 +195,7 @@ module.exports = function setupSeo(app, opts) {
       nav = '<span class="fm-title">Меню:</span> ' + cats.map((c) => `<a href="/menu/${catSlug(c)}">${esc((CAT_SEO[c] || {}).h1 || c)}</a>`).join(' · ');
     } catch (e) { /* без списка ссылок тоже работает */ }
     const head = headBlock({ title: homeTitle, desc: homeDesc, url: SITE + '/', image: cover, extra: verificationTags() }) +
+      '\n<meta name="googlebot" content="max-image-preview:none" />' +
       '\n' + ld(restaurantLd()) +
       '\n<style>.footer-menu{max-width:980px;margin:0 auto 14px;padding:0 16px;font-size:13px;line-height:1.9;text-align:center}.footer-menu a{color:inherit;opacity:.75;text-decoration:none;white-space:nowrap}.footer-menu a:hover{opacity:1;text-decoration:underline}.footer-menu .fm-title{opacity:.6}</style>';
     html = html.replace(/<title>[\s\S]*?<\/title>/, head);
