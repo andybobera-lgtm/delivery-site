@@ -261,8 +261,8 @@ h2.more{font-size:24px;font-weight:800;text-transform:uppercase;margin:44px 0 6p
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 ${headBlock({ title, desc, url, image, type })}
-<link rel="icon" type="image/png" href="/images/logo.png" />
-<link rel="apple-touch-icon" href="/images/logo.png" />
+<link rel="icon" type="image/png" sizes="120x120" href="/favicon-besedka-120.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 <link rel="stylesheet" href="/fonts/onest.css" />
 <style>${css}</style>
 ${(jsonld || []).map(ld).join('\n')}
