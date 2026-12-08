@@ -535,9 +535,9 @@ function openSimpleDetail(product) {
 
     if (!noPrice) {
       if (qty === 0) {
-        document.getElementById('detail-add').addEventListener('click', () => { addSimpleToCart(product); render(); });
+        document.getElementById('detail-add').addEventListener('click', () => { addSimpleToCart(product); closePicker(); });
       } else {
-        document.getElementById('detail-plus').addEventListener('click', () => { changeSimpleQty(product, 1); render(); });
+        document.getElementById('detail-plus').addEventListener('click', () => { changeSimpleQty(product, 1); closePicker(); });
         document.getElementById('detail-minus').addEventListener('click', () => { changeSimpleQty(product, -1); render(); });
       }
     }
@@ -594,7 +594,7 @@ function openVariantPicker(product) {
         cart[key].qty += 1;
         if (window.__goal) window.__goal('add_to_cart', { item: product.name, price: variant.price });
         renderCartWidgets();
-        render();
+        closePicker();
       };
       row.querySelector('[data-action="plus"]').addEventListener('click', addOne);
       if (!cart[key]) row.addEventListener('click', (e) => { if (!e.target.closest('button')) addOne(); });
@@ -650,7 +650,7 @@ function openComboPicker(product) {
     pickerShell(product, body, footer);
     attachNutritionBlock(product.nutrition);
 
-    document.querySelectorAll('[data-action="plus"]').forEach((btn) => {
+    document.querySelectorAll('#picker-modal [data-action="plus"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.opt;
         const opt = product.options.find((o) => o.id === id);
@@ -660,7 +660,7 @@ function openComboPicker(product) {
         render();
       });
     });
-    document.querySelectorAll('[data-action="minus"]').forEach((btn) => {
+    document.querySelectorAll('#picker-modal [data-action="minus"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.opt;
         if (selection[id] > 0) selection[id] -= 1;
