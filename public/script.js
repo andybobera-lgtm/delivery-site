@@ -712,32 +712,45 @@ function cartCount() {
 }
 
 /* ================= ДОСТАВКА: минимальный заказ, стоимость, бесплатно от суммы ================= */
-let deliveryCfg = { minOrder: 1000, deliveryFee: 250, freeDeliveryFrom: 3000, farFee: 500, farFeeFree: 200, nearRadius: 2000, farRadius: 4000, giftFrom: 3000, giftProductId: 'chudu-zelen' };
-fetch('/api/config').then((r) => r.json()).then((c) => {
-  if (c && c.minOrder) { deliveryCfg = Object.assign({}, deliveryCfg, c); renderCartWidgets(); }
-}).catch(() => {});
+let zones = [];
+let KITCHEN_COORDS;
+let giftFrom;
+let giftProductId;
+let deliveryStatus = 'Загружаем условия доставки…';
 
-// Две зоны от кулинарной лавки: ближняя (до nearRadius) и дальняя (до farRadius).
-// Зона известна только после того, как человек отметил адрес на карте и сохранил его.
-let deliveryGeo = null;    // {lat, lon} сохранённой точки доставки
-let deliveryZone = null;   // 'near' | 'far' | null (пока адрес не выбран)
-
-// Расстояние по прямой, метры. Та же формула, что на сервере — цены в корзине и при оплате совпадают.
-function distanceM(a, b) {
-  const R = 6371000, rad = Math.PI / 180;
-  const dLat = (b[0] - a[0]) * rad, dLon = (b[1] - a[1]) * rad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+async function loadDeliveryConfig() {
+  try {
+    const response = await fetch('/api/config', { cache: 'no-store' });
+    if (!response.ok) throw new Error('config unavailable');
+    const config = await response.json();
+    if (!config.zones?.length || !Array.isArray(config.kitchen) || !config.giftFrom) {
+      throw new Error('config incomplete');
+    }
+    KITCHEN_COORDS = config.kitchen;
+    giftFrom = config.giftFrom;
+    giftProductId = config.giftProductId;
+    zones = config.zones;
+  } catch {
+    deliveryStatus = 'Не удалось загрузить условия доставки. Обновите страницу.';
+  }
+  renderCartWidgets();
 }
+function feeFor(zone, subtotal) {
+  return subtotal >= zone.freeFrom ? 0 : zone.fee;
+}
+
+let deliveryGeo = null;
+let deliveryZone = null;
+
 function roundCoords(c) { return [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6]; }
 function zoneOf(coords) {
-  const d = distanceM(roundCoords(coords), KITCHEN_COORDS);
-  return d <= deliveryCfg.nearRadius ? 'near' : (d <= deliveryCfg.farRadius ? 'far' : 'out');
-}
-function feeFor(zone, sub) {
-  const reduced = sub >= deliveryCfg.freeDeliveryFrom;
-  if (zone === 'far') return reduced ? deliveryCfg.farFeeFree : deliveryCfg.farFee;
-  return reduced ? 0 : deliveryCfg.deliveryFee;
+  const [lat, lon] = roundCoords(coords);
+  const rad = Math.PI / 180;
+  const dLat = (lat - KITCHEN_COORDS[0]) * rad;
+  const dLon = (lon - KITCHEN_COORDS[1]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(KITCHEN_COORDS[0] * rad) * Math.cos(lat * rad) * Math.sin(dLon / 2) ** 2;
+  const metres = 12742000 * Math.asin(Math.min(1, Math.sqrt(h)));
+  return zones.find(zone => metres <= zone.radius) || null;
 }
 
 function money(n) {
@@ -745,7 +758,7 @@ function money(n) {
 }
 function deliveryCost() {
   const sub = cartTotal();
-  if (sub === 0) return 0;
+  if (sub === 0 || !deliveryZone) return 0;
   return feeFor(deliveryZone, sub);
 }
 
@@ -763,40 +776,23 @@ function ringSvg(pct, done) {
 function renderDeliveryBar() {
   const box = document.getElementById('delivery-bar');
   if (!box) return;
-  const { minOrder, deliveryFee, freeDeliveryFrom, farFeeFree } = deliveryCfg;
   const sub = cartTotal();
-  if (sub === 0) { box.innerHTML = ''; box.hidden = true; return; }
-  box.hidden = false;
-
-  const far = deliveryZone === 'far';
-  const known = deliveryZone === 'near' || far;
-  const belowMin = sub < minOrder;
-  const reduced = sub >= freeDeliveryFrom;
-  const fee = feeFor(deliveryZone, sub);
-
+  box.hidden = !sub;
+  if (!sub) { box.innerHTML = ''; return; }
+  if (!zones.length) { box.textContent = deliveryStatus; return; }
   const chips = [];
-  if (belowMin) {
-    chips.push({ pct: sub / minOrder * 100, ico: '⚡', done: false, warn: true,
-      title: `Ещё ${money(minOrder - sub)}`, text: 'до минимальной суммы корзины' });
-  } else if (!reduced) {
-    chips.push({ pct: 100, ico: '✓', done: true, title: 'Минимум набран', text: `заказ от ${money(minOrder)}` });
+  if (deliveryZone) {
+    const { minimum, freeFrom } = deliveryZone;
+    if (sub < minimum) {
+      chips.push({ pct: sub / minimum * 100, ico: '⚡', warn: true, title: `Ещё ${money(minimum - sub)}`, text: 'до минимального заказа' });
+    } else if (sub < freeFrom) {
+      chips.push({ pct: sub / freeFrom * 100, ico: '🛵', title: `Ещё ${money(freeFrom - sub)}`, text: 'до бесплатной доставки' });
+    }
   }
-  if (reduced) {
-    chips.push({ pct: 100, ico: '🛵', done: true,
-      title: far ? `Доставка ${money(farFeeFree)}` : (known ? 'Доставка бесплатная' : 'Скидка на доставку'),
-      text: far ? 'сниженная цена получена' : (known ? 'вы получили её 🎉' : 'точная цена — по адресу') });
-  } else {
-    const alsoGift = deliveryCfg.giftFrom === freeDeliveryFrom ? ' и чуду в подарок' : '';
-    chips.push({ pct: sub / freeDeliveryFrom * 100, ico: '🛵', done: false,
-      title: `Ещё ${money(freeDeliveryFrom - sub)}`,
-      text: (far ? `до доставки за ${money(farFeeFree)}` : 'до бесплатной доставки') + alsoGift });
-  }
-  if (deliveryCfg.giftFrom && deliveryCfg.giftFrom !== freeDeliveryFrom) {
-    if (sub >= deliveryCfg.giftFrom) chips.push({ pct: 100, ico: '🎁', done: true, title: 'Чуду в подарок', text: 'уже в вашей корзине' });
-    else chips.push({ pct: sub / deliveryCfg.giftFrom * 100, ico: '🎁', done: false, title: `Ещё ${money(deliveryCfg.giftFrom - sub)}`, text: 'до чуду в подарок' });
-  }
-
-  const feeText = known ? (fee === 0 ? 'бесплатно' : money(fee)) : `от ${money(deliveryFee)}`;
+  chips.push(sub >= giftFrom
+    ? { pct: 100, done: true, ico: '🎁', title: 'Чуду в подарок', text: 'доставка бесплатно в пределах 3 км' }
+    : { pct: sub / giftFrom * 100, ico: '🎁', title: `Ещё ${money(giftFrom - sub)}`, text: 'до чуду в подарок' });
+  const feeText = deliveryZone ? (deliveryCost() ? money(deliveryCost()) : 'бесплатно') : 'по адресу';
   box.innerHTML = `
     <div class="db-chips">
       ${chips.map((c) => `
@@ -812,35 +808,16 @@ function renderDeliveryBar() {
 
 /* Окно «Условия доставки» (без времени ожидания) */
 function openDeliveryInfo() {
-  const { minOrder, deliveryFee, freeDeliveryFrom, farFee, farFeeFree, nearRadius, farRadius } = deliveryCfg;
   const sub = cartTotal();
-  const km = (m) => (m / 1000).toString().replace('.', ',') + ' км';
-  const belowMin = sub < minOrder;
-  const near = deliveryZone === 'near', far = deliveryZone === 'far', known = near || far;
-  const reduced = sub >= freeDeliveryFrom;
-  const addr = (document.getElementById('address').value || '').trim();
-
-  const rows = [`<div class="info-row${belowMin && sub > 0 ? ' now' : ''}"><span>Минимальный заказ</span><b>${money(minOrder)}</b></div>`];
-  const zoneRows = (label, low, high, active) => {
-    const pre = label ? label + ': ' : '';
-    rows.push(`<div class="info-row${active && !reduced ? ' now' : ''}"><span>${pre}при заказе до ${money(freeDeliveryFrom)}</span><b>${money(low)}</b></div>`);
-    rows.push(`<div class="info-row${active && reduced ? ' now' : ''}"><span>${pre}при заказе от ${money(freeDeliveryFrom)}</span><b>${high === 0 ? 'бесплатно' : money(high)}</b></div>`);
-  };
-  if (!known || near) zoneRows(known ? '' : `до ${km(nearRadius)}`, deliveryFee, 0, near);
-  if (!known || far) zoneRows(known ? '' : `${km(nearRadius).replace(' км', '')}–${km(farRadius)}`, farFee, farFeeFree, far);
-
-  if (deliveryCfg.giftFrom) rows.push(`<div class="info-row${sub >= deliveryCfg.giftFrom ? ' now' : ''}"><span>🎁 Чуду в подарок при заказе от ${money(deliveryCfg.giftFrom)}</span><b>бесплатно</b></div>`);
-
-  let head;
-  if (belowMin) {
-    const pct = sub / minOrder * 100;
-    head = `<div class="info-top"><span class="db-ring-wrap lg">${ringSvg(pct, false)}<span class="db-ring-ico">⚡</span></span>
-            <div class="info-need"><b>Ещё ${money(minOrder - sub)}</b><span>до минимальной суммы корзины</span></div></div>`;
-  } else {
-    head = `<div class="info-top"><span class="db-ring-wrap lg">${ringSvg(100, true)}<span class="db-ring-ico">✓</span></span>
-            <div class="info-need"><b>Минимальная сумма набрана</b><span>можно оформлять заказ</span></div></div>`;
-  }
-
+  const addr = document.getElementById('address').value.trim();
+  const rows = zones.map(zone => `
+    <div class="info-row${deliveryZone === zone ? ' now' : ''}">
+      <span><b style="color:${zone.color}">${zone.label}</b><br>Заказ от ${money(zone.minimum)}<br>Бесплатно от ${money(zone.freeFrom)}</span>
+      <b>${money(zone.fee)}</b>
+    </div>`);
+  rows.push(`<div class="info-row"><span>🎁 Чуду в подарок и бесплатная доставка</span><b>от ${money(giftFrom)}</b></div>`);
+  const head = deliveryZone && sub < deliveryZone.minimum
+    ? `<p>До минимального заказа ещё ${money(deliveryZone.minimum - sub)}</p>` : '';
   const modal = document.getElementById('info-modal');
   modal.innerHTML = `
     <button class="cart-close info-close" id="info-close" aria-label="Закрыть">✕</button>
@@ -874,10 +851,17 @@ function renderTotals() {
   document.getElementById('cart-total').textContent = (deliveryZone || sub === 0 ? '' : 'от ') + money(sub + fee);
   const btn = document.getElementById('checkout-submit');
   if (btn) {
-    const belowMin = sub < deliveryCfg.minOrder;
+    document.getElementById('open-address-btn').disabled = !zones.length;
+    if (!zones.length) {
+      btn.disabled = true;
+      btn.textContent = deliveryStatus;
+      return;
+    }
+    const minimum = deliveryZone?.minimum ?? zones[0].minimum;
+    const belowMin = sub < minimum;
     btn.disabled = belowMin;
     btn.textContent = belowMin
-      ? (sub === 0 ? 'Корзина пуста' : `Добавьте ещё на ${money(deliveryCfg.minOrder - sub)}`)
+      ? (sub === 0 ? 'Корзина пуста' : `Добавьте ещё на ${money(minimum - sub)}`)
       : 'Оформить и оплатить';
   }
 }
@@ -977,8 +961,8 @@ function renderCartLines() {
   });
 
   // Подарок: от giftFrom ₽ чуду добавляется само (сервер добавит его в заказ)
-  if (deliveryCfg.giftFrom && cartTotal() >= deliveryCfg.giftFrom) {
-    const gp = products.find((p) => p.id === deliveryCfg.giftProductId);
+  if (cartTotal() >= giftFrom) {
+    const gp = products.find((p) => p.id === giftProductId) || { id: giftProductId, name: 'Чуду' };
     if (gp) {
       const t = thumbStyleAndText(gp);
       const g = document.createElement('div');
@@ -1083,7 +1067,6 @@ document.getElementById('cart-close').addEventListener('click', closeCart);
 document.getElementById('cart-overlay').addEventListener('click', closeCart);
 
 /* ================= АДРЕС ДОСТАВКИ ================= */
-const KITCHEN_COORDS = [55.673030, 37.614196]; // Кулинарная лавка «Дачная беседка»
 let markerPicked = false; // человек сам поставил/передвинул метку (а не оставил её на лавке по умолчанию)
 const GEOCODER_API_KEY = 'f9e25577-c9c0-49ce-b057-04356e083b98';
 let deliveryMap = null;
@@ -1124,20 +1107,12 @@ function initDeliveryMap() {
     deliveryMap.controls.add(zoomControl);
     deliveryMap.controls.add(geoControl);
 
-    // Дальняя зона (до farRadius) и ближняя (до nearRadius)
-    deliveryMap.geoObjects.add(new ymaps.Circle([KITCHEN_COORDS, deliveryCfg.farRadius], {}, {
-      fillColor: '#f15a2418',
-      strokeColor: '#f15a24',
-      strokeWidth: 2,
-      interactivityModel: 'default#transparent', // круг не перехватывает клики — они проходят на карту
-    }));
-    deliveryMap.geoObjects.add(new ymaps.Circle([KITCHEN_COORDS, deliveryCfg.nearRadius], {}, {
-      fillColor: '#2e7d3220',
-      strokeColor: '#2e7d32',
-      strokeWidth: 2,
-      strokeStyle: 'dash',
-      interactivityModel: 'default#transparent',
-    }));
+    for (const zone of [...zones].reverse()) {
+      deliveryMap.geoObjects.add(new ymaps.Circle([KITCHEN_COORDS, zone.radius], {}, {
+        strokeColor: zone.color, fillColor: zone.color + '25', strokeWidth: 2,
+        interactivityModel: 'default#transparent',
+      }));
+    }
 
     // Метка адреса — её можно перетаскивать, а клик по карте переставляет её на новое место.
     // Сплошной оранжевый круг вместо стандартной синей капли.
@@ -1163,6 +1138,8 @@ function initDeliveryMap() {
     }
 
     function updateAddressFromCoords(coords) {
+      clearTimeout(streetTimer);
+      const seq = ++streetSeq;
       const [lat, lon] = coords; // Яндекс.Карты отдают координаты как [широта, долгота]
       const geocodeParam = `${lon},${lat}`;
       const urlOld = `https://geocode-maps.yandex.ru/1.x/?apikey=${GEOCODER_API_KEY}&geocode=${geocodeParam}&format=json&results=1`;
@@ -1171,7 +1148,7 @@ function initDeliveryMap() {
       tryGeocode(urlOld)
         .catch(() => tryGeocode(urlNew))
         .then((address) => {
-          if (address) document.getElementById('addr-street').value = address;
+          if (address && seq === streetSeq) document.getElementById('addr-street').value = address;
         })
         .catch((err) => {
           console.error('Не удалось определить адрес по точке на карте (оба варианта запроса не сработали):', err);
@@ -1211,23 +1188,20 @@ function initDeliveryMap() {
 function showZone(zone) {
   const warning = document.getElementById('zone-warning');
   const info = document.getElementById('zone-info');
-  warning.textContent = 'Ваш адрес не входит в зону доставки';
-  warning.hidden = zone !== 'out';
-  if (!info) return;
-  if (zone === 'near' || zone === 'far') {
-    const km = (m) => (m / 1000).toString().replace('.', ',') + '\u00a0км';
+  warning.textContent = 'Дальше 3 км от кухни доставки нет. Выберите другой адрес.';
+  warning.hidden = !!zone;
+  document.getElementById('addr-save').disabled = !zone;
+  info.hidden = !zone;
+  if (zone) {
     const sub = cartTotal();
-    const fee = feeFor(zone, Math.max(sub, 0));
-    info.hidden = false;
-    info.textContent = zone === 'near'
-      ? `Ближняя зона (до ${km(deliveryCfg.nearRadius)}). Доставка: ${sub >= deliveryCfg.freeDeliveryFrom ? 'бесплатно' : money(deliveryCfg.deliveryFee)}.`
-      : `Дальняя зона (до ${km(deliveryCfg.farRadius)}). Доставка: ${money(fee)}.`;
-  } else {
-    info.hidden = true;
+    const fee = feeFor(zone, sub);
+    info.style.color = zone.color;
+    info.textContent = `${zone.label}. Заказ от ${money(zone.minimum)}. Доставка ${fee ? money(fee) : 'бесплатная'}. Бесплатно от ${money(zone.freeFrom)}.`;
   }
 }
 
 function openAddressModal() {
+  if (!zones.length) return;
   document.getElementById('address-overlay').classList.add('open');
   document.getElementById('address-modal').classList.add('open');
   initDeliveryMap();
@@ -1254,7 +1228,7 @@ function streetHint(text, kind) {
     document.getElementById('addr-street').insertAdjacentElement('afterend', h);
   }
   h.textContent = text || '';
-  h.style.color = kind === 'bad' ? '#c0392b' : (kind === 'ok' ? '#2e7d32' : '');
+  h.style.color = kind === 'bad' ? '#805000' : (kind === 'ok' ? '#2e7d32' : '');
   h.hidden = !text;
 }
 // Ищем адрес только по Москве и ближайшим окрестностям лавки
@@ -1308,6 +1282,11 @@ async function moveMapToTypedAddress(tries = 0) {
 }
 document.getElementById('addr-street').addEventListener('input', () => {
   clearTimeout(streetTimer);
+  streetSeq++;
+  markerPicked = false;
+  document.getElementById('addr-save').disabled = true;
+  document.getElementById('zone-info').hidden = true;
+  document.getElementById('zone-warning').hidden = true;
   streetHint('');
   streetTimer = setTimeout(() => moveMapToTypedAddress(0), 800);
 });
@@ -1357,8 +1336,8 @@ document.getElementById('addr-save').addEventListener('click', () => {
   }
   const pickedCoords = roundCoords(addressMarkerRef.geometry.getCoordinates());
   const pickedZone = zoneOf(pickedCoords);
-  if (pickedZone === 'out') {
-    showZone('out');
+  if (!pickedZone) {
+    showZone(null);
     return;
   }
   deliveryGeo = { lat: pickedCoords[0], lon: pickedCoords[1] };
@@ -1396,8 +1375,8 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     return;
   }
 
-  if (cartTotal() < deliveryCfg.minOrder) {
-    errorEl.textContent = `Минимальный заказ — ${money(deliveryCfg.minOrder)}`;
+  if (deliveryZone && cartTotal() < deliveryZone.minimum) {
+    errorEl.textContent = `Минимальный заказ — ${money(deliveryZone.minimum)}`;
     return;
   }
 
@@ -1602,6 +1581,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLegal
   update();
 })();
 
+loadDeliveryConfig();
 loadProducts();
 
 /* ================= ОТКЛИК, ВЫСОТА ШАПКИ, СВАЙП ШТОРКИ ================= */
