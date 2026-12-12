@@ -911,62 +911,83 @@ function renderCartLines() {
     return;
   }
 
-  container.innerHTML = '';
-  keys.forEach((key) => {
+  container.replaceChildren();
+  const groups = new Map();
+  for (const key of keys) {
     const line = cart[key];
-    const product = products.find((p) => p.id === line.productId);
-    const thumbData = thumbStyleAndText(product || { id: line.productId, name: line.name });
-    const thumbHtml = `<div class="cart-line-thumb" style="${thumbData.style}">${thumbData.text}</div>`;
-    const row = document.createElement('div');
-    row.className = 'cart-line';
+    // Одинаковый состав показываем одной строкой. На сервер каждый набор уходит отдельно.
+    const group = line.type === 'combo'
+      ? JSON.stringify([line.productId, line.price, line.comboSelections]) : key;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(key);
+  }
 
-    if (line.type === 'combo') {
-      const extra = line.comboSelections
-        ? `<ul class="cart-line-composition">${line.comboSelections.map((s) => `<li>${s.name} ×${s.count}</li>`).join('')}</ul>`
-        : '';
-      row.innerHTML = `
-        ${thumbHtml}
-        <div class="cart-line-info">
-          <span class="cart-line-name">${line.name}</span>
-          ${extra}
+  const header = document.createElement('div');
+  header.className = 'cart-list-heading';
+  header.innerHTML = '<span></span><button type="button">Очистить</button>';
+  const endings = { one: 'позиция', few: 'позиции', many: 'позиций' };
+  const form = new Intl.PluralRules('ru').select(groups.size);
+  header.firstElementChild.textContent = groups.size + ' ' + endings[form];
+  header.lastElementChild.onclick = () => {
+    if (!window.confirm('Очистить корзину?')) return;
+    cart = {};
+    renderCartWidgets();
+  };
+  container.appendChild(header);
+
+  for (const groupKeys of groups.values()) {
+    const key = groupKeys[0];
+    const line = cart[key];
+    const combo = line.type === 'combo';
+    const qty = combo ? groupKeys.length : line.qty;
+    const product = products.find(p => p.id === line.productId);
+    const thumb = thumbStyleAndText(product || { id: line.productId, name: line.name });
+    const row = document.createElement('div');
+    row.className = 'cart-line cart-dish';
+    row.innerHTML = `
+      <div class="cart-line-thumb"></div>
+      <div class="cart-line-info">
+        <strong class="cart-line-name"></strong>
+        <div class="cart-dish-details"></div>
+        <div class="cart-dish-meta"><b class="cart-line-price">${money(line.price * qty)}</b><span></span></div>
+      </div>
+      <div class="cart-dish-controls">
+        <div class="cart-quantity">
+          <button type="button" data-action="minus" aria-label="Уменьшить количество">−</button>
+          <span>${qty}</span>
+          <button type="button" data-action="plus" aria-label="Увеличить количество">+</button>
         </div>
-        <div class="cart-line-side">
-          <span class="cart-line-price">${line.price} ₽</span>
-          <a href="#" data-remove="${key}" class="cart-line-remove">✕</a>
-        </div>
-      `;
-      row.querySelector('[data-remove]').addEventListener('click', (e) => {
-        e.preventDefault();
-        delete cart[key];
-        renderCartWidgets();
-      });
-    } else {
-      row.innerHTML = `
-        ${thumbHtml}
-        <div class="cart-line-info">
-          <span class="cart-line-name">${line.name}</span>
-        </div>
-        <div class="cart-line-side">
-          <div class="qty-stepper">
-            <button data-action="minus">−</button>
-            <span>${line.qty}</span>
-            <button data-action="plus">+</button>
-          </div>
-          <span class="cart-line-price">${line.price * line.qty} ₽</span>
-        </div>
-      `;
-      row.querySelector('[data-action="minus"]').addEventListener('click', () => {
-        line.qty -= 1;
-        if (line.qty <= 0) delete cart[key];
-        renderCartWidgets();
-      });
-      row.querySelector('[data-action="plus"]').addEventListener('click', () => {
-        line.qty += 1;
-        renderCartWidgets();
-      });
-    }
+        <button type="button" class="dish-remove">Убрать</button>
+      </div>`;
+    row.querySelector('.cart-line-thumb').style.cssText = thumb.style;
+    row.querySelector('.cart-line-thumb').textContent = thumb.text;
+    row.querySelector('.cart-line-name').textContent = line.name;
+    const variant = product?.variants?.find(v => v.id === line.variantId);
+    row.querySelector('.cart-dish-meta span').textContent = variant?.weight || product?.weight || '';
+    row.querySelector('.cart-dish-details').textContent = (line.comboSelections || []).map(s => s.name + ' ×' + s.count).join(' · ');
+    row.querySelector('[data-action="minus"]').onclick = () => {
+      if (combo) delete cart[groupKeys[groupKeys.length - 1]];
+      else if (--line.qty === 0) delete cart[key];
+      renderCartWidgets();
+    };
+    const plus = row.querySelector('[data-action="plus"]');
+    plus.disabled = combo ? keys.length >= 40 : qty >= 50;
+    plus.onclick = () => {
+      if (combo) {
+        let stamp = Date.now();
+        while (cart[line.productId + '::' + stamp]) stamp++;
+        cart[line.productId + '::' + stamp] = { ...line, qty: 1 };
+      } else {
+        line.qty++;
+      }
+      renderCartWidgets();
+    };
+    row.querySelector('.dish-remove').onclick = () => {
+      for (const itemKey of groupKeys) delete cart[itemKey];
+      renderCartWidgets();
+    };
     container.appendChild(row);
-  });
+  }
 
   // Подарок: от giftFrom ₽ чуду добавляется само (сервер добавит его в заказ)
   if (cartTotal() >= giftFrom) {
@@ -1012,13 +1033,14 @@ function renderUpsell() {
   `;
   const row = document.getElementById('cart-upsell-row');
   candidates.forEach((p) => {
-    const card = document.createElement('div');
+    const card = document.createElement('button');
+    card.type = 'button';
     card.className = 'upsell-card';
     const thumbData = thumbStyleAndText(p);
     card.innerHTML = `
       <div class="upsell-thumb" style="${thumbData.style}">${thumbData.text}</div>
       <div class="upsell-name">${p.name}</div>
-      <div class="upsell-price">${typeof p.price === 'number' ? p.price + ' ₽' : 'уточняйте'}</div>
+      <div class="upsell-price">${typeof p.price === 'number' ? (p.type === 'variant' ? 'от ' : '') + money(p.price) : 'уточняйте'}</div>
     `;
     card.addEventListener('click', () => openDetailFor(p));
     row.appendChild(card);
@@ -1041,6 +1063,26 @@ function renderUpsell() {
   row.addEventListener('scroll', updateArrows);
   updateArrows();
 }
+
+/* ================= ПРОМОКОД ================= */
+const promoDialog = document.getElementById('promo-dialog');
+const promoInput = document.getElementById('promo-code');
+const promoMessage = document.getElementById('promo-message');
+document.getElementById('promo-open').addEventListener('click', () => {
+  promoMessage.textContent = '';
+  promoDialog.showModal();
+  promoInput.focus();
+});
+document.getElementById('promo-close').onclick = () => promoDialog.close();
+promoDialog.addEventListener('click', event => {
+  if (event.target === promoDialog) promoDialog.close();
+});
+promoInput.oninput = () => { promoMessage.textContent = ''; };
+document.getElementById('promo-form').onsubmit = event => {
+  event.preventDefault();
+  promoMessage.textContent = promoInput.value.trim()
+    ? 'Сейчас действующих промокодов нет.' : 'Введите промокод.';
+};
 
 /* ================= ПРИБОРЫ ================= */
 function renderCutlery() {
