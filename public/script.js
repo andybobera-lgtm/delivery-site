@@ -780,14 +780,22 @@ function renderDeliveryBar() {
   box.hidden = !sub;
   if (!sub) { box.innerHTML = ''; return; }
   if (!zones.length) { box.textContent = deliveryStatus; return; }
+  const minimum = deliveryZone?.minimum ?? zones[0].minimum;
   const chips = [];
-  if (deliveryZone) {
-    const { minimum, freeFrom } = deliveryZone;
-    if (sub < minimum) {
-      chips.push({ pct: sub / minimum * 100, ico: '⚡', warn: true, title: `Ещё ${money(minimum - sub)}`, text: 'до минимального заказа' });
-    } else if (sub < freeFrom) {
-      chips.push({ pct: sub / freeFrom * 100, ico: '🛵', title: `Ещё ${money(freeFrom - sub)}`, text: 'до бесплатной доставки' });
-    }
+  if (sub < minimum) {
+    chips.push({ pct: sub / minimum * 100, ico: '⚡', warn: true,
+      title: `Ещё ${money(minimum - sub)}`,
+      text: deliveryZone ? `до заказа от ${money(minimum)}` : `до минимума в зоне до 1 км` });
+  } else if (deliveryZone || zones.every(zone => sub >= zone.minimum)) {
+    chips.push({ pct: 100, ico: '✓', done: true, title: 'Минимум набран',
+      text: deliveryZone ? `заказ от ${money(minimum)}` : 'во всех трёх зонах' });
+  } else {
+    chips.push({ pct: 100, ico: '📍', title: `Минимум от ${money(minimum)}`,
+      text: 'выберите адрес для уточнения' });
+  }
+  if (deliveryZone && sub >= minimum && sub < deliveryZone.freeFrom) {
+    const { freeFrom } = deliveryZone;
+    chips.push({ pct: sub / freeFrom * 100, ico: '🛵', title: `Ещё ${money(freeFrom - sub)}`, text: 'до бесплатной доставки' });
   }
   chips.push(sub >= giftFrom
     ? { pct: 100, done: true, ico: '🎁', title: 'Чуду в подарок', text: 'доставка бесплатно в пределах 3 км' }
