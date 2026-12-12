@@ -1406,3 +1406,45 @@ button:disabled:active { transform: none; }
 
 /* Название блюда — ссылка на страницу блюда (для поисковиков), выглядит как обычный текст */
 .product-body h3 a.card-link { color: inherit; text-decoration: none; }
+
+/* Список блюд и рекомендации в корзине */
+.cart-list-heading, .promo-head, .promo-open { display:flex; align-items:center; justify-content:space-between; }
+.cart-list-heading { margin-top:12px; color:var(--muted); font-size:14px; }
+.cart-list-heading button, .dish-remove { background:none; border:0; color:var(--accent-dark); font:inherit; cursor:pointer; padding:6px; }
+.cart-list-heading button:hover, .dish-remove:hover { text-decoration:underline; }
+.cart-line.cart-dish { display:grid; grid-template-columns:74px minmax(0,1fr); gap:8px 14px; padding:16px 0; align-items:start; }
+.cart-dish .cart-line-thumb { grid-row:span 2; width:74px; height:74px; border-radius:14px; }
+.cart-dish .cart-line-name { font-size:16px; line-height:1.28; overflow-wrap:anywhere; }
+.cart-dish-details { font-size:13px; line-height:1.4; color:var(--muted); margin:4px 0; }
+.cart-dish-details:empty { display:none; }
+.cart-dish-meta { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 9px; margin-top:5px; }
+.cart-dish-meta span { font-size:13px; color:var(--muted); }
+.cart-dish .cart-line-price { font-size:16px; }
+.cart-dish-controls { grid-column:2; display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.cart-quantity { display:inline-flex; align-items:center; background:var(--soft-bg); border-radius:24px; }
+.cart-quantity button { border:0; border-radius:50%; background:transparent; color:var(--accent-dark); font-family:inherit; font-size:22px; font-weight:600; line-height:1; width:42px; height:44px; cursor:pointer; }
+.cart-quantity button:disabled { opacity:.4; }
+.cart-quantity span { text-align:center; min-width:17px; font-size:15px; font-weight:600; }
+.dish-remove { font-size:13px; min-height:44px; }
+.cart-upsell-title { margin:20px 0 10px; font-size:18px; line-height:1.2; text-transform:none; color:var(--ink); }
+.cart-upsell-row .upsell-card { display:flex; flex-direction:column; align-items:stretch; width:139px; padding:9px; border:0; border-radius:15px; background:var(--soft-bg); color:var(--ink); font:inherit; text-align:left; }
+.upsell-card .upsell-thumb { width:100%; height:104px; border-radius:10px; }
+.upsell-card .upsell-name { font-size:14px; line-height:1.3; max-height:none; font-weight:600; padding:2px 2px 8px; }
+.upsell-card .upsell-price { font-size:14px; margin-top:auto; padding:0 2px 3px; }
+.upsell-arrow { top:47px; }
+.promo-open { margin:8px 0 14px; width:100%; padding:13px 15px; border:0; border-radius:12px; background:var(--soft-bg); color:var(--ink); font:inherit; font-weight:600; cursor:pointer; }
+.promo-open span:last-child { color:var(--accent); font-size:22px; line-height:1; }
+#promo-dialog { padding:0; width:min(390px,94vw); max-width:100%; border:0; border-radius:18px; background:var(--surface); color:var(--ink); margin:auto; }
+#promo-dialog::backdrop { background:rgba(0,0,0,.4); }
+#promo-form { padding:20px; }
+.promo-head { margin:0 0 14px; }
+.promo-head h2 { font-size:22px; margin:0; }
+#promo-close { width:40px; height:40px; border-radius:50%; border:0; background:var(--soft-bg); color:var(--ink); cursor:pointer; font-size:23px; }
+#promo-code { width:100%; box-sizing:border-box; border:1px solid var(--border); padding:14px; border-radius:10px; font:inherit; }
+#promo-message { margin:8px 0; font-size:14px; }
+#promo-form .checkout-btn { width:100%; }
+@media(max-width:640px) {
+  #promo-dialog { width:100%; margin:auto 0 0; border-radius:20px 20px 0 0; }
+  #promo-form { padding-bottom:calc(18px + env(safe-area-inset-bottom)); }
+  .cart-dish-controls { flex-wrap:wrap; }
+}
