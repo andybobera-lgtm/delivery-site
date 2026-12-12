@@ -77,13 +77,35 @@ app.use('/api/', makeLimiter(60 * 1000, 300));                       // всег
 const orderLimiter = makeLimiter(10 * 60 * 1000, 15);                // создание заказов: 15 за 10 минут
 
 // SEO: главная с мета-тегами, страницы /menu/... и /dish/..., sitemap.xml и robots.txt (подключаем ДО раздачи файлов из public)
+const deliveryRules = (() => {
+  const kitchen = [55.673030, 37.614196];
+  const zones = [
+    { id: 'near', label: 'Зона 1 · до 1 км', radius: 1000, minimum: 1000, fee: 100, freeFrom: 1500, color: '#338343' },
+    { id: 'middle', label: 'Зона 2 · 1–2 км', radius: 2000, minimum: 1300, fee: 150, freeFrom: 2000, color: '#c4920a' },
+    { id: 'far', label: 'Зона 3 · 2–3 км', radius: 3000, minimum: 1500, fee: 250, freeFrom: 2500, color: '#e58518' },
+  ];
+  function zoneAtDistance(metres) {
+    return zones.find(zone => metres <= zone.radius) || null;
+  }
+  function zoneAt(coords) {
+    const rad = Math.PI / 180;
+    const dLat = (coords[0] - kitchen[0]) * rad;
+    const dLon = (coords[1] - kitchen[1]) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(kitchen[0] * rad) * Math.cos(coords[0] * rad) * Math.sin(dLon / 2) ** 2;
+    return zoneAtDistance(12742000 * Math.asin(Math.min(1, Math.sqrt(h))));
+  }
+  function feeFor(zone, subtotal) {
+    return subtotal >= zone.freeFrom ? 0 : zone.fee;
+  }
+  return { kitchen, zones, zoneAt, zoneAtDistance, feeFor, giftFrom: 3000 };
+})();
 require('./seo')(app, {
   siteUrl: SITE_URL,
   publicDir: path.join(__dirname, 'public'),
   productsFile: path.join(__dirname, 'products.json'),
   loadCatalog: () => loadCatalog(),
-  minOrder: () => MIN_ORDER,
-  farRadiusM: () => FAR_RADIUS_M,
+  minOrder: () => deliveryRules.zones[0].minimum,
+  farRadiusM: () => deliveryRules.zones.at(-1).radius,
 });
 
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -100,36 +122,7 @@ const PRODUCTS_FILE = path.join(__dirname, 'products.json');
 const YOOKASSA_SHOP_ID = process.env.YOOKASSA_SHOP_ID;
 const YOOKASSA_SECRET_KEY = process.env.YOOKASSA_SECRET_KEY;
 
-// Условия доставки (можно поменять здесь или через переменные окружения)
-const MIN_ORDER = Number(process.env.MIN_ORDER) || 1000;            // минимальная сумма заказа, ₽
-const DELIVERY_FEE = Number(process.env.DELIVERY_FEE) || 250;       // стоимость доставки, ₽
-const GIFT_FROM = Number(process.env.GIFT_FROM) || 3000;        // от этой суммы заказа чуду в подарок, ₽
-const GIFT_PRODUCT_ID = process.env.GIFT_PRODUCT_ID || 'chudu-zelen'; // какое блюдо дарим (id из products.json)
-const FREE_DELIVERY_FROM = Number(process.env.FREE_DELIVERY_FROM) || 3000; // от этой суммы действует сниженная цена доставки, ₽
-
-// Две зоны доставки (расстояние по прямой от кулинарной лавки):
-//   ближняя — до NEAR_RADIUS_M: DELIVERY_FEE, а от FREE_DELIVERY_FROM — бесплатно;
-//   дальняя — до FAR_RADIUS_M:  DELIVERY_FEE_FAR, а от FREE_DELIVERY_FROM — DELIVERY_FEE_FAR_DISCOUNT.
-function envNum(name, def) { const v = process.env[name]; return v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : def; }
-const NEAR_RADIUS_M = envNum('NEAR_RADIUS_M', 2000);
-const FAR_RADIUS_M = envNum('FAR_RADIUS_M', 4000);
-const DELIVERY_FEE_FAR = envNum('DELIVERY_FEE_FAR', 500);
-const DELIVERY_FEE_FAR_DISCOUNT = envNum('DELIVERY_FEE_FAR_DISCOUNT', 200);
-const KITCHEN_COORDS = [55.673030, 37.614196]; // кулинарная лавка «Дачная беседка» [широта, долгота]
-
-// Расстояние между двумя точками по прямой, метры. Та же формула стоит в браузере (script.js),
-// поэтому цена, которую человек видит в корзине, совпадает с ценой, которую считает сервер.
-function distanceM(a, b) {
-  const R = 6371000, rad = Math.PI / 180;
-  const dLat = (b[0] - a[0]) * rad, dLon = (b[1] - a[1]) * rad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-function deliveryFeeFor(zone, subtotal) {
-  const reduced = subtotal >= FREE_DELIVERY_FROM;
-  if (zone === 'far') return reduced ? DELIVERY_FEE_FAR_DISCOUNT : DELIVERY_FEE_FAR;
-  return reduced ? 0 : DELIVERY_FEE;
-}
+const GIFT_PRODUCT_ID = process.env.GIFT_PRODUCT_ID || 'chudu-zelen';
 
 function readJSON(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
@@ -201,10 +194,9 @@ app.get('/api/health', (req, res) => {
 // --- Условия доставки для сайта (корзина берёт отсюда цифры) ---
 app.get('/api/config', (req, res) => {
   res.json({
-    minOrder: MIN_ORDER, deliveryFee: DELIVERY_FEE, freeDeliveryFrom: FREE_DELIVERY_FROM,
-    farFee: DELIVERY_FEE_FAR, farFeeFree: DELIVERY_FEE_FAR_DISCOUNT,
-    nearRadius: NEAR_RADIUS_M, farRadius: FAR_RADIUS_M,
-    giftFrom: GIFT_FROM, giftProductId: GIFT_PRODUCT_ID,
+    zones: deliveryRules.zones,
+    kitchen: deliveryRules.kitchen,
+    giftFrom: deliveryRules.giftFrom, giftProductId: GIFT_PRODUCT_ID,
   });
 });
 
@@ -304,11 +296,8 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Отметьте адрес доставки точкой на карте' });
     }
     const geo = { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
-    const distance = distanceM([geo.lat, geo.lon], KITCHEN_COORDS);
-    if (distance > FAR_RADIUS_M) {
-      return res.status(400).json({ error: `Адрес не входит в зону доставки (до ${FAR_RADIUS_M / 1000} км)` });
-    }
-    const deliveryZone = distance <= NEAR_RADIUS_M ? 'near' : 'far';
+    const zone = deliveryRules.zoneAt([geo.lat, geo.lon]);
+    if (!zone) return res.status(400).json({ error: 'Доставка доступна только в радиусе 3 км от кухни' });
 
     // Согласие на обработку персональных данных — отдельная отметка (ст. 9 152-ФЗ)
     if (body.consentPd !== true) {
@@ -398,16 +387,16 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
 
     // Минимальный заказ и доставка считаются здесь, на сервере — подменить их на сайте нельзя
     const subtotal = total;
-    if (subtotal < MIN_ORDER) {
-      return res.status(400).json({ error: `Минимальный заказ — ${MIN_ORDER} ₽. Добавьте товары ещё на ${MIN_ORDER - subtotal} ₽` });
+    if (subtotal < zone.minimum) {
+      return res.status(400).json({ error: `Минимальный заказ — ${zone.minimum} ₽. Добавьте товары ещё на ${zone.minimum - subtotal} ₽` });
     }
-    const deliveryFee = deliveryFeeFor(deliveryZone, subtotal);
+    const deliveryFee = deliveryRules.feeFor(zone, subtotal);
     total = subtotal + deliveryFee;
 
     // Подарок: от GIFT_FROM ₽ к заказу добавляется чуду бесплатно (в сумму и чек оплаты не входит, но видно кухне)
-    if (subtotal >= GIFT_FROM) {
-      const gift = products.find((p) => p.id === GIFT_PRODUCT_ID && !p.stop);
-      if (gift) orderItems.push({ id: gift.id, name: `${gift.name} — в подарок`, price: 0, qty: 1, gift: true });
+    if (subtotal >= deliveryRules.giftFrom) {
+      const gift = products.find((p) => p.id === GIFT_PRODUCT_ID);
+      orderItems.push({ id: GIFT_PRODUCT_ID, name: `${gift?.name || 'Чуду'} — в подарок`, price: 0, qty: 1, gift: true });
     }
 
     const orderId = uuidv4();
@@ -416,7 +405,7 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
       items: orderItems,
       subtotal,
       deliveryFee,
-      deliveryZone,
+      deliveryZone: zone.id,
       geo,
       total,
       customer,
@@ -874,7 +863,7 @@ async function autoCourier(order) {
   if (!order.geo || courierBusy.has(order.id)) return;
   courierBusy.add(order.id);
   try {
-    let courier = await yd.estimate(order, KITCHEN_COORDS);
+    let courier = await yd.estimate(order, deliveryRules.kitchen);
     await db.updateOrder(order.id, { courier });
     if (courier.status === 'ready_for_approval') {
       const done = await yd.confirm(courier);
@@ -935,7 +924,7 @@ app.post('/api/admin/orders/:id/courier/estimate', adminAuth, async (req, res) =
   if (courierBusy.has(order.id)) return res.status(409).json({ error: 'Запрос уже выполняется, подождите несколько секунд' });
   courierBusy.add(order.id);
   try {
-    const courier = await yd.estimate(order, KITCHEN_COORDS);
+    const courier = await yd.estimate(order, deliveryRules.kitchen);
     await db.updateOrder(order.id, { courier });
     res.json(courier);
   } catch (err) {
