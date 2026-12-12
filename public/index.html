@@ -97,6 +97,8 @@
         </div>
       </div>
 
+      <button type="button" id="promo-open" class="promo-open" aria-haspopup="dialog"><span>Добавить промокод</span><span aria-hidden="true">›</span></button>
+
       <form id="checkout-form">
         <input type="text" id="name" placeholder="Ваше имя" required />
         <input type="tel" id="phone" placeholder="Телефон (+7...)" required />
@@ -138,6 +140,14 @@
     <button type="submit" form="checkout-form" class="checkout-btn" id="checkout-submit">Оформить и оплатить</button>
   </div>
 </aside>
+<dialog id="promo-dialog" aria-labelledby="promo-title">
+  <form id="promo-form">
+    <div class="promo-head"><h2 id="promo-title">Промокод</h2><button type="button" id="promo-close" aria-label="Закрыть">×</button></div>
+    <input id="promo-code" aria-label="Промокод" placeholder="Введите промокод" maxlength="64" autocomplete="off" required>
+    <p id="promo-message" role="status"></p>
+    <button class="checkout-btn" type="submit">Применить</button>
+  </form>
+</dialog>
 
 <!-- Окно «Условия доставки» -->
 <div id="info-overlay" class="cart-overlay"></div>
