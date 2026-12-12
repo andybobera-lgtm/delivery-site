@@ -94,9 +94,9 @@ module.exports = function setupSeo(app, opts) {
   }
 
   function deliveryLine() {
-    const km = Math.round((opts.farRadiusM ? opts.farRadiusM() : 4000) / 1000);
+    const km = Math.round((opts.farRadiusM ? opts.farRadiusM() : 3000) / 1000);
     const min = opts.minOrder ? opts.minOrder() : 0;
-    return `Доставка по Москве в радиусе ${km} км от нашей кухни, ежедневно с 10:00 до 22:00. Оплата онлайн.` + (min ? ` Минимальный заказ ${money(min)}.` : '');
+    return `Доставка по Москве в радиусе ${km} км от нашей кухни, ежедневно с 10:00 до 22:00. Оплата онлайн.` + (min ? ` Минимальный заказ от ${money(min)}, точная сумма зависит от зоны.` : '');
   }
 
   // ---- Где мы и кого возим (для запросов вроде «заказать хинкал Нагорная») ----
@@ -105,12 +105,12 @@ module.exports = function setupSeo(app, opts) {
   // как слово стоит в фразе «заказать … с доставкой»
   const CAT_NOUN = { 'Акции и Наборы': 'наборы', 'Шашлык': 'шашлык', 'Хинкал': 'хинкал', 'Чуду': 'чуду', 'Курзе': 'курзе', 'Узбекские блюда': 'узбекские блюда', 'Выпечка': 'выпечку', 'Супы': 'суп', 'Салаты': 'салат', 'Неаполитанская пицца': 'пиццу', 'Десерты': 'десерт', 'Соусы': 'соусы', 'Напитки': 'напитки' };
   function faqFor(noun) {
-    const km = Math.round((opts.farRadiusM ? opts.farRadiusM() : 4000) / 1000);
+    const km = Math.round((opts.farRadiusM ? opts.farRadiusM() : 3000) / 1000);
     const metro = AREA_METRO.join(', ');
     return [
       [`Можно ли заказать ${noun} с доставкой на Нагорную?`, `Да. Наша кухня находится на Электролитном проезде рядом с метро Нагорная, поэтому в этот район привозим быстрее всего. Доставляем в радиусе ${km} км от кухни: это Нагорный район, Нагатино-Садовники и ближайшие районы юга Москвы.`],
       ['Куда вы доставляете?', `В радиусе ${km} км от кухни на Электролитном проезде, например в районы у метро ${metro}. Подходит ли ваш адрес, сайт проверит, когда вы отметите точку на карте в корзине.`],
-      ['Сколько стоит доставка?', 'Стоимость зависит от расстояния и суммы заказа, а при большом заказе доставка бесплатная или дешевле. Точная цена показывается в корзине до оплаты.'],
+      ['Сколько стоит доставка?', 'Доставка стоит 100, 150 или 250 ₽ в зависимости от зоны. Бесплатно при заказе от 1 500, 2 000 или 2 500 ₽ соответственно. От 3 000 ₽ — чуду в подарок. Точная цена показывается в корзине до оплаты.'],
       ['Как оплатить заказ и когда вы работаете?', 'Оплатить можно онлайн банковской картой на сайте. Работаем и доставляем ежедневно с 10:00 до 22:00.'],
     ];
   }
@@ -167,7 +167,7 @@ module.exports = function setupSeo(app, opts) {
         address: { '@type': 'PostalAddress', streetAddress: 'Электролитный проезд, 10, стр. 11', addressLocality: 'Москва', addressCountry: 'RU' },
         geo: { '@type': 'GeoCoordinates', latitude: 55.673030, longitude: 37.614196 },
         areaServed: [
-          { '@type': 'GeoCircle', geoMidpoint: { '@type': 'GeoCoordinates', latitude: 55.673030, longitude: 37.614196 }, geoRadius: 4000 },
+          { '@type': 'GeoCircle', geoMidpoint: { '@type': 'GeoCoordinates', latitude: 55.673030, longitude: 37.614196 }, geoRadius: opts.farRadiusM ? opts.farRadiusM() : 3000 },
           { '@type': 'AdministrativeArea', name: 'Нагорный район, Москва' },
           { '@type': 'AdministrativeArea', name: 'Нагатино-Садовники, Москва' },
         ],
@@ -200,7 +200,7 @@ module.exports = function setupSeo(app, opts) {
       '\n<style>.footer-menu{max-width:980px;margin:0 auto 14px;padding:0 16px;font-size:13px;line-height:1.9;text-align:center}.footer-menu a{color:inherit;opacity:.75;text-decoration:none;white-space:nowrap}.footer-menu a:hover{opacity:1;text-decoration:underline}.footer-menu .fm-title{opacity:.6}</style>';
     html = html.replace(/<title>[\s\S]*?<\/title>/, head);
     // Текст про доставку внизу главной (для поиска по районам и метро)
-    const homeAbout = `<section class="home-about" style="max-width:980px;margin:28px auto 8px;padding:0 16px;font-size:14px;line-height:1.6;color:#5b5850"><h2 style="font-size:18px;margin:0 0 8px;color:inherit">Доставка еды на Нагорной и в южных районах Москвы</h2><p style="margin:0 0 8px">«${esc(BRAND)}» — кулинарная лавка на Электролитном проезде у метро Нагорная. Готовим шашлык и люля-кебаб, дагестанские чуду, хинкал, курзе, узбекскую кухню и неаполитанскую пиццу и привозим заказы ${esc(AREA_SENT)}.</p><p style="margin:0">${esc(deliveryLine())} Радиус доставки: у метро ${esc(AREA_METRO.join(', '))}.</p></section>`;
+    const homeAbout = `<section class="home-about" style="max-width:980px;margin:28px auto 8px;padding:0 16px;font-size:14px;line-height:1.6;color:#5b5850"><h2 style="font-size:18px;margin:0 0 8px;color:inherit">Доставка еды на Нагорной и в южных районах Москвы</h2><p style="margin:0 0 8px">«${esc(BRAND)}» — кулинарная лавка на Электролитном проезде у метро Нагорная. Готовим шашлык и люля-кебаб, дагестанские чуду, хинкал, курзе, узбекскую кухню и неаполитанскую пиццу и привозим заказы ${esc(AREA_SENT)}.</p><p style="margin:0">${esc(deliveryLine())} Проверьте адрес на карте при оформлении.</p></section>`;
     html = html.replace('<footer class="footer">', homeAbout + '\n<footer class="footer">');
     html = html.replace('<!--SEO_NAV-->', nav);
     return html;
