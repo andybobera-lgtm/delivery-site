@@ -51,10 +51,10 @@
 
 <header class="site-header">
   <div class="site-header-inner">
-    <div class="brand">
+    <a class="brand" href="/" aria-label="Дачная Беседка — обновить страницу и вернуться наверх">
       <img src="images/logo.png" alt="Логотип" class="brand-logo" />
       <span class="brand-name">Дачная Беседка</span>
-    </div>
+    </a>
     <!-- На телефоне — нажал и позвонил; на компьютере — просто номер -->
     <a class="header-phone" href="tel:+79670359843">+7 (967) 035-98-43</a>
   </div>
@@ -149,8 +149,8 @@
       <button type="button" id="promo-open" class="promo-open" aria-haspopup="dialog"><span>Добавить промокод</span><span aria-hidden="true">›</span></button>
 
       <form id="checkout-form">
-        <input type="text" id="name" placeholder="Ваше имя" required />
-        <input type="tel" id="phone" placeholder="Телефон (+7...)" required />
+        <input type="text" id="name" autocomplete="name" placeholder="Ваше имя" required />
+        <input type="tel" id="phone" autocomplete="tel" placeholder="Телефон (+7...)" required />
 
         <button type="button" id="open-address-btn" class="address-btn">
           <span id="address-summary">Указать адрес доставки</span>
@@ -186,7 +186,7 @@
       <span>Итого</span>
       <span id="cart-total">0 ₽</span>
     </div>
-    <button type="submit" form="checkout-form" class="checkout-btn" id="checkout-submit">Оформить и оплатить</button>
+    <button type="submit" form="checkout-form" class="checkout-btn" id="checkout-submit" disabled>Проверяем время работы…</button>
   </div>
 </aside>
 <dialog id="promo-dialog" aria-labelledby="promo-title">
