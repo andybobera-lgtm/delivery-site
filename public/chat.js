@@ -80,13 +80,13 @@
     msgs.appendChild(h);
   }
   function api(method, path, body) {
-    return fetch(path, { method: method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })
+    return fetch(path, { method: method, headers: body ? { 'Content-Type': 'application/json' } : { 'X-Chat-Key': key }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })
       .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'err'); return d; }); });
   }
   var unreadSeen = 0;
   function markSeen() { seenId = lastId; try { localStorage.setItem(SEEN_NAME, String(seenId)); } catch (e) {} }
   function poll() {
-    api('GET', '/api/chat?key=' + key + '&after=' + lastId).then(function (list) {
+    api('GET', '/api/chat?after=' + lastId).then(function (list) {
       var hh = document.getElementById('dbchat-hello'); if (hh && list.length) hh.remove();
       var fresh = 0;
       list.forEach(function (m) { add(m); if (m.sender === 'operator' && m.id > seenId) fresh++; });
@@ -105,7 +105,6 @@
     hello();
     poll(); schedule(); markSeen();
     setTimeout(function () { ta.focus(); }, 50);
-    if (window.__goal) try { window.__goal('chat_open'); } catch (e) {}
   }
   function hide() { markSeen(); open = false; box.classList.remove('open'); btn.style.display = ''; schedule(); }
   btn.addEventListener('click', show);
@@ -139,3 +138,4 @@
   if (hasHistory) { nm.style.display = 'none'; poll(); }
   schedule();
 })();
+
