@@ -83,9 +83,39 @@ function restoreCart() {
 }
 ['name', 'phone'].forEach((id) => document.getElementById(id).addEventListener('input', saveCustomer));
 
+const sections = window.MENU_SECTIONS || {};
+const sectionOrder = Object.keys(sections);
+const sectionRank = p => {
+  const idx = sectionOrder.indexOf(p.category);
+  return idx < 0 ? sectionOrder.length : idx;
+};
+function cardName(p) {
+  const short = {
+    'pizza-3myasa': 'Мясная', 'pizza-4cheese': '4 сыра', 'pizza-margarita': 'Маргарита',
+    'pizza-baklazhan': 'С баклажанами гриль', 'pizza-chicken-griby': 'С цыплёнком и грибами',
+    'set-meat-6': 'Мясной сет на шестерых', 'set-assorti-4': 'Ассорти на четверых',
+    'shashlyk-lamb': 'Шашлык из баранины', 'lyulya-lamb-turkey': 'Люля из баранины и индейки',
+    'salat-caprese-chicken': 'Капрезе с цыплёнком гриль'
+  };
+  return short[p.id] || p.name.replace('Чуду тонкое с ', 'Чуду с ');
+}
+function itemSize(p) {
+  return [p.category === 'Неаполитанская пицца' ? '30 см' : '', p.weight].filter(Boolean).join(' · ');
+}
+function safeText(value) {
+  const span = document.createElement('span');
+  span.textContent = value || '';
+  return span.innerHTML;
+}
+function descriptionBlock(p) {
+  const description = String(p.description || '').trim();
+  if (!description || (p.category === 'Неаполитанская пицца' && /^30\s*см$/i.test(description))) return '';
+  return `<div class="picker-description">${safeText(description)}</div>`;
+}
+
 async function loadProducts() {
   const res = await fetch('/api/products');
-  products = await res.json();
+  products = (await res.json()).filter(p => !p.stop).sort((a,b) => sectionRank(a) - sectionRank(b));
   renderCategoryNav();
   renderMenu();
   restoreCart();
@@ -112,7 +142,7 @@ function renderCategoryNav() {
     const a = document.createElement('a');
     a.className = 'category-chip' + (index === 0 ? ' active' : '');
     a.href = '#cat-' + slug(cat);
-    a.textContent = cat;
+    a.textContent = cat === 'Шашлык' ? 'Шашлык и люля' : sections[cat] || cat;
     // не меняем адрес страницы: ссылка всегда одна
     a.addEventListener('click', (e) => { e.preventDefault(); goToCategory(a.getAttribute('href')); });
     nav.appendChild(a);
@@ -123,7 +153,7 @@ function renderCategoryNav() {
   categories.forEach((cat) => {
     const a = document.createElement('a');
     a.href = '#cat-' + slug(cat);
-    a.textContent = cat;
+    a.textContent = cat === 'Шашлык' ? 'Шашлык и люля' : sections[cat] || cat;
     a.addEventListener('click', (e) => {
       e.preventDefault();
       closeMobileMenu();
@@ -221,6 +251,9 @@ function renderMenu() {
   const only = window.ONLY_CATEGORY || null;
   const categories = [...new Set(products.map((p) => p.category || 'Меню'))].filter((c) => !only || c === only);
 
+  if (only && !categories.length) {
+    container.innerHTML = '<p class="empty-menu">В этом разделе пока нет доступных блюд. Выберите другой раздел ниже.</p>';
+  }
   categories.forEach((cat) => {
     const section = document.createElement('section');
     section.className = 'menu-section';
@@ -228,7 +261,7 @@ function renderMenu() {
 
     if (!only) {
       const heading = document.createElement('h2');
-      heading.textContent = cat;
+      heading.textContent = sections[cat] || cat;
       section.appendChild(heading);
     }
 
@@ -258,13 +291,15 @@ function renderProductCard(p) {
   const body = document.createElement('div');
   body.className = 'product-body';
   body.innerHTML = `
-    <h3><a class="card-link" href="/dish/${p.id}">${p.name}</a></h3>
-    <div class="product-meta">${p.weight || ''}</div>
+    <h3><a class="card-link" href="/dish/${p.id}">${safeText(cardName(p))}</a></h3>
+    <div class="product-meta">${safeText(itemSize(p))}</div>
     <div class="product-footer">
       <div class="card-action"></div>
     </div>
   `;
 
+  // При изменении количества кнопка заменяется в DOM до всплытия клика.
+  body.querySelector('.card-action').addEventListener('click', e => e.stopPropagation());
   card.appendChild(thumb);
   card.appendChild(body);
 
@@ -302,8 +337,10 @@ function renderCardAction(card, product) {
 
   if (product.type === 'variant') {
     const totalQty = totalQtyForProduct(product.id);
+    const variants = product.variants.map(v => v.price).filter(Number.isFinite);
+    const startingPrice = variants.length ? Math.min(...variants) : product.price;
     if (totalQty === 0) {
-      slot.innerHTML = `<button class="view-btn"><span class="cur-price">${product.price} ₽</span><span class="btn-arrow">→</span></button>`;
+      slot.innerHTML = `<button class="view-btn"><span class="cur-price">от ${startingPrice} ₽</span><span class="btn-arrow">→</span></button>`;
       slot.querySelector('.view-btn').addEventListener('click', () => openVariantPicker(product));
     } else {
       slot.innerHTML = `<div class="qty-stepper" title="Изменить в корзине"><span>${totalQty}</span></div>`;
@@ -317,7 +354,10 @@ function renderCardAction(card, product) {
 
   if (qty === 0) {
     slot.innerHTML = `<button class="view-btn"><span class="cur-price">${product.price} ₽</span><span class="btn-arrow">→</span></button>`;
-    slot.querySelector('.view-btn').addEventListener('click', () => openSimpleDetail(product));
+    const add = slot.querySelector('.view-btn');
+    add.querySelector('.btn-arrow').textContent = '+';
+    add.setAttribute('aria-label', `Добавить ${product.name}, ${money(product.price)}`);
+    add.addEventListener('click', () => addSimpleToCart(product));
   } else {
     slot.innerHTML = `
       <div class="qty-stepper">
@@ -344,12 +384,12 @@ function totalQtyForProduct(productId) {
 }
 
 /* ================= ОБЫЧНЫЕ ТОВАРЫ ================= */
-function addSimpleToCart(product) {
+function addSimpleToCart(product, amount = 1) {
   const key = product.id;
   if (!cart[key]) {
     cart[key] = { productId: product.id, type: 'simple', name: product.name, price: product.price, qty: 0 };
   }
-  cart[key].qty += 1;
+  cart[key].qty += amount;
   if (window.__goal) window.__goal('add_to_cart', { item: product.name, price: product.price });
   renderCartWidgets();
 }
@@ -513,8 +553,8 @@ function openSimpleDetail(product) {
   function render() {
     const qty = cart[product.id] ? cart[product.id].qty : 0;
     const body = `
-      ${product.description ? `<div class="picker-description">${product.description}</div>` : ''}
-      <div class="product-meta">${product.weight || ''}</div>
+      ${descriptionBlock(product)}
+      <div class="product-meta">${safeText(itemSize(product))}</div>
       ${nutritionHtml(product.nutrition)}
     `;
     const footer = noPrice
@@ -579,7 +619,7 @@ function openVariantPicker(product) {
       `;
     }).join('');
 
-    const body = (product.description ? `<div class="picker-description">${product.description}</div>` : '') + rows + nutritionHtml(product.nutrition);
+    const body = (descriptionBlock(product)) + rows + nutritionHtml(product.nutrition);
     pickerShell(product, body, `<button class="checkout-btn" id="picker-done">Готово</button>`);
     attachNutritionBlock(product.nutrition);
 
@@ -637,7 +677,7 @@ function openComboPicker(product) {
     }).join('');
 
     const body = `
-      ${product.description ? `<div class="picker-description">${product.description}</div>` : ''}
+      ${descriptionBlock(product)}
       <div class="combo-progress">Выбрано: <b>${totalCount()} / ${product.totalSlots}</b></div>
       ${rows}
       ${nutritionHtml(product.nutrition)}
@@ -730,6 +770,10 @@ async function loadDeliveryConfig() {
     giftFrom = config.giftFrom;
     giftProductId = config.giftProductId;
     zones = config.zones;
+    if (!window.ONLY_CATEGORY && document.getElementById('gift-wrap')) {
+      document.getElementById('gift-price').textContent = money(giftFrom);
+      document.getElementById('gift-wrap').hidden = false;
+    }
   } catch {
     deliveryStatus = 'Не удалось загрузить условия доставки. Обновите страницу.';
   }
@@ -848,7 +892,18 @@ function closeDeliveryInfo() {
 }
 document.getElementById('info-overlay').addEventListener('click', closeDeliveryInfo);
 
+const checkAddress = document.getElementById('check-address');
+checkAddress?.addEventListener('click', openAddressModal);
+
 function renderTotals() {
+  if (checkAddress) {
+    checkAddress.disabled = !zones.length;
+    const zone = deliveryZone || zones[0];
+    const hint = document.getElementById('delivery-hint');
+    hint.textContent = !zone ? deliveryStatus : deliveryZone
+      ? `${zone.label} · Заказ от ${money(zone.minimum)} · Доставка ${feeFor(zone,cartTotal()) ? money(zone.fee) : 'бесплатно'}`
+      : `Доставка от ${money(zone.fee)} · Заказ от ${money(zone.minimum)}`;
+  }
   const sub = cartTotal();
   const fee = deliveryCost();
   const subEl = document.getElementById('cart-sub');
@@ -961,9 +1016,10 @@ function renderCartLines() {
       </div>`;
     row.querySelector('.cart-line-thumb').style.cssText = thumb.style;
     row.querySelector('.cart-line-thumb').textContent = thumb.text;
-    row.querySelector('.cart-line-name').textContent = line.name;
+    row.querySelector('.cart-line-name').textContent = product?.category === 'Неаполитанская пицца'
+      ? 'Пицца «' + cardName(product) + '»' : line.name;
     const variant = product?.variants?.find(v => v.id === line.variantId);
-    row.querySelector('.cart-dish-meta span').textContent = variant?.weight || product?.weight || '';
+    row.querySelector('.cart-dish-meta span').textContent = variant?.weight || (product ? itemSize(product) : '');
     row.querySelector('.cart-dish-details').textContent = (line.comboSelections || []).map(s => s.name + ' ×' + s.count).join(' · ');
     row.querySelector('[data-action="minus"]').onclick = () => {
       if (combo) delete cart[groupKeys[groupKeys.length - 1]];
@@ -1010,42 +1066,104 @@ function renderCartLines() {
   totalEl.textContent = cartTotal() + ' ₽';
 }
 
-/* "Добавить ещё" — товары, которых пока нет в корзине */
-function renderUpsell() {
-  const container = document.getElementById('cart-upsell');
-  if (!container) return;
+// В один клик добавляем только готовые блюда, не требующие выбора варианта.
+function recommendations(sub, zone) {
+  const ids = new Set(Object.values(cart).map(l => l.productId));
+  const order = products.filter(p => ids.has(p.id));
+  const tags = new Set(order.map(p => p.category));
+  const company = order.some(p => p.id.startsWith('set-'));
+  const preferences = [];
+  if (company) preferences.push('Напитки', 'Салаты');
+  if (tags.has('Шашлык')) preferences.push('Соусы', 'veggie-grill', 'Лаваш');
+  if (tags.has('Хинкал')) preferences.push('Чуду', 'napitok-kompot');
+  if (tags.has('Неаполитанская пицца')) preferences.push('Напитки', 'Десерты');
+  if (tags.has('Чуду') || order.some(p => p.type === 'combo')) preferences.push('Айран','Напитки');
+  if (ids.has('plov-uzbeksky')) preferences.push('Салаты', 'Напитки');
+  if (!preferences.length) preferences.push('Напитки','Чуду','Салаты','Десерты');
 
-  const inCartIds = new Set(Object.values(cart).map((l) => l.productId));
-  const candidates = products.filter((p) => !inCartIds.has(p.id) && (typeof p.price === 'number' || p.type === 'combo')).slice(0, 8);
-
-  if (candidates.length === 0) {
-    container.innerHTML = '';
-    return;
+  const min = zone?.minimum ?? zones[0]?.minimum;
+  let gap = 0, heading = 'К вашему заказу', save = 0;
+  if (sub < min) {
+    gap = min - sub;
+    heading = `Ещё ${money(gap)} до минимума${zone ? '' : ' в зоне до 1 км'}`;
+  } else if (zone && sub < zone.freeFrom) {
+    gap = zone.freeFrom - sub;
+    heading = `Ещё ${money(gap)} до бесплатной доставки`;
+    save = zone.fee;
+  } else if (sub < giftFrom && giftFrom - sub <= 500) {
+    gap = giftFrom - sub;
+    heading = `Ещё ${money(gap)} до чуду в подарок`;
   }
 
+  const choices = [];
+  for (const p of products) {
+    if (p.stop || ids.has(p.id) || (p.type && p.type !== 'simple') || !Number.isFinite(p.price) || p.price <= 0) continue;
+    const drink = p.category === 'Напитки';
+    const rank = preferences.findIndex(key => key === p.category || key === p.id || p.name.includes(key));
+    if (!gap && rank < 0) continue;
+    if (sub >= giftFrom && p.id === giftProductId) continue;
+    const qty = drink ? (company ? 2 : gap > p.price && gap <= 2*p.price ? 2 : 1) : 1;
+    const total = p.price * qty;
+    const group = rank < 0 ? 99 : rank;
+    const score = gap ? (total < gap ? 5000 + gap - total : total - gap) +
+      (p.category === 'Чуду' && !save ? -65 : 0) +
+      (group === 99 ? 80 : group * 5) : group;
+    choices.push({p, qty, total, score, group});
+  }
+  choices.sort((a,b) => a.score - b.score || Number(b.p.id === 'napitok-kompot') - Number(a.p.id === 'napitok-kompot'));
+  let selected = choices;
+  if (gap) {
+    const enough = choices.filter(x => x.total >= gap);
+    if (enough.length) {
+      // Не занимаем весь ряд разными вкусами одного напитка.
+      const close = enough.filter(x => x.total <= enough[0].total + 100);
+      const drink = close.find(x => x.p.category === 'Напитки');
+      const featured = close.filter(x => x.p.category !== 'Напитки' || x === drink);
+      selected = [...featured, ...enough.filter(x => !featured.includes(x))];
+    }
+  } else {
+    // Чередуем группы, чтобы, например, рядом с напитком был и десерт.
+    const groups = new Set();
+    const first = choices.filter(x => !groups.has(x.group) && groups.add(x.group));
+    selected = [...first, ...choices.filter(x => !first.includes(x))];
+  }
+  return {heading, gap, save, selected:selected.slice(0,4)};
+}
+
+function renderUpsell() {
+  const container = document.getElementById('cart-upsell');
+  const sub = cartTotal();
+  container.replaceChildren();
+  if (!sub) return;
+  const {heading, gap, save, selected} = recommendations(sub,deliveryZone);
+  if (!selected.length) return;
   container.innerHTML = `
-    <div class="cart-upsell-title">Добавить ещё</div>
+    <div class="cart-upsell-title">${heading}</div>
     <div class="cart-upsell-viewport">
       <div class="cart-upsell-row" id="cart-upsell-row"></div>
       <button type="button" class="upsell-arrow upsell-arrow-prev" id="upsell-arrow-prev" aria-label="Назад">‹</button>
       <button type="button" class="upsell-arrow upsell-arrow-next" id="upsell-arrow-next" aria-label="Вперёд">›</button>
-    </div>
-  `;
+    </div>`;
   const row = document.getElementById('cart-upsell-row');
-  candidates.forEach((p) => {
+  for (const {p,qty,total} of selected) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'upsell-card';
-    const thumbData = thumbStyleAndText(p);
+    card.dataset.id = p.id;
+    const thumb = thumbStyleAndText(p);
+    const name = (qty > 1 ? qty + ' × ' : '') + cardName(p);
+    const delta = total - save;
+    const benefit = save && total >= gap ?
+      (delta > 0 ? `Доплата ${money(delta)} с учётом доставки` : delta === 0 ? 'Итог не изменится' : `Итог ниже на ${money(-delta)}`) : '';
+    card.setAttribute('aria-label', `Добавить ${name} за ${money(total)}. ${benefit}`);
     card.innerHTML = `
-      <div class="upsell-thumb" style="${thumbData.style}">${thumbData.text}</div>
-      <div class="upsell-name">${p.name}</div>
-      <div class="upsell-price">${typeof p.price === 'number' ? (p.type === 'variant' ? 'от ' : '') + money(p.price) : 'уточняйте'}</div>
-    `;
-    card.addEventListener('click', () => openDetailFor(p));
+      <div class="upsell-thumb" style="${thumb.style}">${thumb.text}</div>
+      <div class="upsell-name">${safeText(name)}</div>
+      ${benefit ? `<div class="upsell-benefit">${benefit}</div>` : ''}
+      <div class="upsell-price">${money(total)} <b aria-hidden="true">+</b></div>`;
+    card.addEventListener('click', () => addSimpleToCart(p,qty));
     row.appendChild(card);
-  });
-
+  }
   const prevBtn = document.getElementById('upsell-arrow-prev');
   const nextBtn = document.getElementById('upsell-arrow-next');
   const scrollStep = () => Math.round(row.clientWidth * 0.8) || 120;
@@ -1477,31 +1595,21 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
 });
 
 /* ================= Часы работы ================= */
+function hoursText(now) {
+  const hour = Number(new Intl.DateTimeFormat('ru-RU', {
+    timeZone:'Europe/Moscow', hour:'2-digit', hourCycle:'h23'
+  }).format(now));
+  if (hour < 10) return 'Откроемся сегодня в 10:00';
+  return hour < 22 ? 'Принимаем заказы до 22:00' : 'Откроемся завтра в 10:00';
+}
 function checkWorkingHours() {
-  const hour = new Date().getHours();
   const banner = document.getElementById('hours-banner');
-  if (hour < 10 || hour >= 22) {
-    banner.hidden = false;
-  } else {
-    banner.hidden = true;
-  }
+  banner.textContent = hoursText(new Date());
+  banner.hidden = false;
 }
 checkWorkingHours();
-
-/* ================= Меню категорий появляется при прокрутке ================= */
-function setupNavAppearOnScroll() {
-  const row = document.getElementById('category-nav-row');
-  function update() {
-    if (window.scrollY > 80) {
-      row.classList.add('visible');
-    } else {
-      row.classList.remove('visible');
-    }
-  }
-  window.addEventListener('scroll', update, { passive: true });
-  update();
-}
-setupNavAppearOnScroll();
+setInterval(checkWorkingHours, 15000);
+document.addEventListener('visibilitychange', checkWorkingHours);
 
 /* ================= Оферта и политика: открываются поверх страницы ================= */
 function openLegal(url) {
@@ -1581,9 +1689,14 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLegal
     main.hidden = true; panel.hidden = false; banner.hidden = false;
   }
 
+  // При первом посещении не перекрываем кнопку корзины уведомлением.
+  const adjustCart = () => document.documentElement.style.setProperty('--cookie-space',
+    banner.hidden ? '0px' : (banner.offsetHeight + 10) + 'px');
+  if (window.ResizeObserver) new ResizeObserver(adjustCart).observe(banner);
   const choice = getChoice();
   if (choice === '1') loadMetrika();
   if (choice === null) showMain();
+  adjustCart();
 
   document.getElementById('cookie-accept').addEventListener('click', () => save(true));
   document.getElementById('cookie-decline').addEventListener('click', () => save(false));
@@ -1592,43 +1705,6 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLegal
   document.getElementById('cookie-settings').addEventListener('click', showSettings);
   // Ссылка «Настройки cookie» внизу сайта: изменить выбор можно в любой момент
   document.getElementById('cookie-open').addEventListener('click', (e) => { e.preventDefault(); showSettings(); });
-})();
-
-/* ================= Слайды с акциями (картинки из slides.json) ================= */
-(async function loadSlides() {
-  const box = document.getElementById('promo-slider');
-  if (!box) return;
-  let slides = [];
-  try { slides = await (await fetch('slides.json', { cache: 'no-cache' })).json(); } catch (e) {}
-  slides = (Array.isArray(slides) ? slides : []).filter((x) => x && x.image);
-  if (!slides.length) return; // картинок нет — блок не показываем
-
-  const track = document.getElementById('promo-track');
-  track.innerHTML = slides.map((x) => {
-    const img = `<img src="${x.image}" alt="${(x.alt || 'Акция').replace(/"/g, '')}" loading="lazy" draggable="false" />`;
-    return x.link ? `<a class="promo-slide" href="${x.link}">${img}</a>` : `<div class="promo-slide">${img}</div>`;
-  }).join('');
-  box.hidden = false;
-
-  // Стрелка «вперёд» для компьютера, если картинки не помещаются
-  const arrow = document.createElement('button');
-  arrow.type = 'button';
-  arrow.className = 'promo-arrow';
-  arrow.setAttribute('aria-label', 'Дальше');
-  arrow.textContent = '›';
-  box.appendChild(arrow);
-  const update = () => {
-    const more = track.scrollWidth - track.clientWidth - track.scrollLeft > 4;
-    arrow.classList.toggle('show', more);
-  };
-  arrow.addEventListener('click', () => {
-    const atEnd = track.scrollWidth - track.clientWidth - track.scrollLeft <= 4;
-    track.scrollBy({ left: atEnd ? -track.scrollWidth : 290, behavior: 'smooth' });
-  });
-  track.addEventListener('scroll', update, { passive: true });
-  window.addEventListener('resize', update);
-  window.addEventListener('load', update);
-  update();
 })();
 
 loadDeliveryConfig();
