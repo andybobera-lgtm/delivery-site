@@ -9,6 +9,43 @@
 <link rel="preload" href="fonts/Onest.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="fonts/onest.css">
 <link rel="stylesheet" href="style.css" />
+<style>
+  .footer-reviews {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    width: fit-content;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 22px auto 18px;
+    padding: 12px 20px 12px 12px;
+    border-radius: 18px;
+    background: #f1f6ef;
+  }
+  .footer-reviews iframe { display: block; border: 0; flex: none; }
+  .footer-reviews a {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    color: var(--accent-dark, #395f39);
+    font-size: 15px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .footer-reviews a:hover, .footer-reviews a:focus-visible {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  @media (max-width: 899px) {
+    .footer { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+  }
+  @media (max-width: 520px) {
+    .footer-reviews { flex-direction: column; width: 100%; padding: 16px 8px 6px; gap: 0; }
+  }
+</style>
 </head>
 <body>
 
@@ -53,6 +90,18 @@
 
 <footer class="footer">
   <nav class="footer-menu" aria-label="Меню"><!--SEO_NAV--></nav>
+  <div class="footer-reviews">
+    <iframe src="https://yandex.ru/sprav/widget/rating-badge/8572268925?type=rating"
+            title="Рейтинг «Дачной Беседки» на Яндекс Картах"
+            width="150" height="50" loading="lazy" referrerpolicy="no-referrer"></iframe>
+    <a href="https://yandex.ru/maps/org/kulinarnaya_lavka_dachnaya_besedka/8572268925/reviews/"
+       target="_blank" rel="noopener noreferrer">
+      Отзывы на Яндекс Картах
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3 13 13 3M4 3h9v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </a>
+  </div>
   <p><a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> ·
      <a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Политика cookie</a> ·
      <a href="#" id="cookie-open">Настройки cookie</a> ·
