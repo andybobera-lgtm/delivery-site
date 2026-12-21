@@ -280,6 +280,55 @@ ${(jsonld || []).map(ld).join('\n')}
 ${body}
 </main>
 <footer class="ft"><p style="margin:0 0 8px"><a href="/">Главная и заказ</a></p><p style="margin:0"><a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> · <a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Политика cookie</a> · <a href="/legal/consent.html" target="_blank" rel="noopener">Согласие на обработку персональных данных</a> · <a href="/legal/offer.html" target="_blank" rel="noopener">Пользовательское соглашение (договор оферты)</a></p></footer>
+<script>
+// Общий счётчик для меню, отдельных страниц блюд и статуса оплаты.
+(() => {
+  if (window.__syncMetrics) return;
+  try { localStorage.removeItem('adminKey'); } catch {}
+  const ID = 114152765;
+  const KEY = 'cookie_consent_v2';
+  let started = false;
+  function consent() {
+    try { return localStorage.getItem(KEY) === '1'; } catch { return false; }
+  }
+  function sync() {
+    const allowed = consent();
+    window['disableYaCounter' + ID] = !allowed;
+    if (!allowed) {
+      if (started) {
+        document.cookie.split(';').forEach(pair => {
+          const name = pair.split('=')[0].trim();
+          if (/^_ym[\\w-]*$/.test(name)) {
+            for (const suffix of ['', '; domain=' + location.hostname])
+              document.cookie = name + '=; Max-Age=0; path=/' + suffix;
+          }
+        });
+      }
+      return;
+    }
+    if (started) return;
+    started = true;
+    window.ym = window.ym || function () { (window.ym.a = window.ym.a || []).push(arguments); };
+    window.ym.l = Date.now();
+    const tag = document.createElement('script');
+    tag.async = true;
+    tag.src = 'https://mc.yandex.ru/metrika/tag.js?id=' + ID;
+    document.head.appendChild(tag);
+    window.ym(ID, 'init', {webvisor:false, clickmap:false, trackLinks:true, accurateTrackBounce:true});
+  }
+  window.__syncMetrics = sync;
+  window.__goal = (event,params={},callback) => {
+    try {
+      if (!started || !consent()) return false;
+      window.ym(ID,'reachGoal',event,params,callback);
+      return true;
+    } catch { return false; }
+  };
+  window.addEventListener('storage',e=>{ if (e.key===KEY || e.key===null) sync(); });
+  window.addEventListener('pageshow',sync);
+  sync();
+})();
+</script>
 <div class="sticky"><a href="${esc(st.href)}">${esc(st.label)}</a></div>
 </body>
 </html>`;
