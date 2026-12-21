@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8" />
+<meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Ваш заказ — Дачная Беседка</title>
@@ -76,7 +77,61 @@
   </main>
 
   <script>
-    const orderId = new URLSearchParams(location.search).get('orderId');
+    // До загрузки аналитики убираем идентификатор из адреса страницы.
+    const rawId = new URLSearchParams(location.search).get('orderId') || history.state?.orderId || '';
+    const orderId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(rawId) ? rawId : '';
+    history.replaceState({orderId}, '', location.pathname);
+  </script>
+  <script>
+    // Общий счётчик для меню, отдельных страниц блюд и статуса оплаты.
+    (() => {
+      if (window.__syncMetrics) return;
+      try { localStorage.removeItem('adminKey'); } catch {}
+      const ID = 114152765;
+      const KEY = 'cookie_consent_v2';
+      let started = false;
+      function consent() {
+        try { return localStorage.getItem(KEY) === '1'; } catch { return false; }
+      }
+      function sync() {
+        const allowed = consent();
+        window['disableYaCounter' + ID] = !allowed;
+        if (!allowed) {
+          if (started) {
+            document.cookie.split(';').forEach(pair => {
+              const name = pair.split('=')[0].trim();
+              if (/^_ym[\w-]*$/.test(name)) {
+                for (const suffix of ['', '; domain=' + location.hostname])
+                  document.cookie = name + '=; Max-Age=0; path=/' + suffix;
+              }
+            });
+          }
+          return;
+        }
+        if (started) return;
+        started = true;
+        window.ym = window.ym || function () { (window.ym.a = window.ym.a || []).push(arguments); };
+        window.ym.l = Date.now();
+        const tag = document.createElement('script');
+        tag.async = true;
+        tag.src = 'https://mc.yandex.ru/metrika/tag.js?id=' + ID;
+        document.head.appendChild(tag);
+        window.ym(ID, 'init', {webvisor:false, clickmap:false, trackLinks:true, accurateTrackBounce:true});
+      }
+      window.__syncMetrics = sync;
+      window.__goal = (event,params={},callback) => {
+        try {
+          if (!started || !consent()) return false;
+          window.ym(ID,'reachGoal',event,params,callback);
+          return true;
+        } catch { return false; }
+      };
+      window.addEventListener('storage',e=>{ if (e.key===KEY || e.key===null) sync(); });
+      window.addEventListener('pageshow',sync);
+      sync();
+    })();
+  </script>
+  <script>
     const msgEl = document.getElementById('msg');
     const cardEl = document.getElementById('card');
     const stepsEl = document.getElementById('steps');
@@ -94,22 +149,18 @@
     const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
     // Цель Метрики «заказ оплачен» — один раз на заказ, только если разрешена аналитика
-    const METRIKA_ID = 114152765;
+    let goalPending = false;
     function sendPaidGoal(d) {
+      if (!orderId || d.id !== orderId || !d.paidAt || goalPending || !(Number(d.total)>0)) return;
+      const key = 'ym_paid_' + orderId;
       try {
-        if (localStorage.getItem('cookie_consent_v2') !== '1') return;
-        const k = 'ym_paid_' + orderId;
-        if (localStorage.getItem(k)) return;
-        localStorage.setItem(k, '1');
-        (function (m, e, t, r, i, k2, a) {
-          m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); };
-          m[i].l = 1 * new Date();
-          k2 = e.createElement(t); a = e.getElementsByTagName(t)[0];
-          k2.async = 1; k2.src = r; a.parentNode.insertBefore(k2, a);
-        })(window, document, 'script', 'https://mc.yandex.ru/metrika/tag.js?id=' + METRIKA_ID, 'ym');
-        window.ym(METRIKA_ID, 'init', { webvisor: false, clickmap: false, accurateTrackBounce: true });
-        window.ym(METRIKA_ID, 'reachGoal', 'order_paid', { order_price: d.total, order_number: d.number });
-      } catch (e) {}
+        if (localStorage.getItem('cookie_consent_v2') !== '1' || localStorage.getItem(key)) return;
+        goalPending = true;
+        const queued = window.__goal?.('order_paid', { order_price: d.total, order_number: d.number }, () => {
+          try { localStorage.setItem(key, '1'); } catch {}
+        });
+        if (!queued) goalPending = false;
+      } catch { goalPending = false; }
     }
 
     function hhmm(iso) {
@@ -151,7 +202,7 @@
         const next = i === idx + 1;
         let extra = done && times[i] ? hhmm(times[i]) : '';
         if (i === 1 && done && d.readyEta && idx === 1) extra += ` · будет готов примерно к ${hhmm(d.readyEta)}`;
-        if (i === 4 && done && d.courierEta && idx === 4) extra += ` · ≈ через ${d.deliveryMinutes || 20} минут (около ${hhmm(d.courierEta)})`;
+        if (i === 4 && done && d.courierEta && idx === 4) extra += ` · ≈ через ${Number(d.deliveryMinutes) || 20} минут (около ${hhmm(d.courierEta)})`;
         return `<li class="${done ? 'done' : next ? 'next' : ''}"><span class="dot">${CHECK}</span><span class="txt">${t}${extra ? `<small>${extra}</small>` : ''}</span></li>`;
       }).join('');
     }
