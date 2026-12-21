@@ -60,19 +60,18 @@
   </div>
 </header>
 
-<!-- Слайды с акциями: картинки берутся из файла slides.json -->
-<div class="promo-slider" id="promo-slider" hidden>
-  <div class="promo-track" id="promo-track"></div>
-  <div class="promo-dots" id="promo-dots"></div>
+<div class="hours-banner" id="hours-banner" hidden></div>
+<!--CATEGORY_INTRO-->
+<div class="gift-wrap" id="gift-wrap" hidden>
+  <div class="gift-hero">
+    <strong>Чуду в подарок</strong>
+    <span>при заказе от <b id="gift-price"></b></span>
+  </div>
 </div>
 
-<div class="hours-banner" id="hours-banner" hidden>
-  <strong>Готовим для вас каждый день с 10:00 до 22:00.</strong> Ждём ваших заказов завтра утром!
-</div>
-
-<div class="category-nav-row" id="category-nav-row">
+<div class="category-nav-row visible" id="category-nav-row">
   <button class="mobile-menu-btn" id="mobile-menu-btn">☰ Меню</button>
-  <nav class="category-nav" id="category-nav"></nav>
+  <nav class="category-nav" id="category-nav" aria-label="Разделы меню"></nav>
 </div>
 
 <div id="mobile-menu-overlay" class="cart-overlay"></div>
@@ -102,6 +101,7 @@
       </svg>
     </a>
   </div>
+  <p class="footer-contact"><a href="tel:+79670359843">+7 (967) 035-98-43</a> · Ежедневно с 10:00 до 22:00<br>Москва, Электролитный проезд, м. Нагорная</p>
   <p><a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> ·
      <a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Политика cookie</a> ·
      <a href="#" id="cookie-open">Настройки cookie</a> ·
@@ -242,11 +242,11 @@
 <!-- Плашка про cookies -->
 <div id="cookie-banner" class="cookie-banner" role="dialog" aria-label="Настройки cookie" hidden>
   <div id="cookie-main">
-    <p>Мы используем файлы cookie для корректной работы сайта и аналитики. Подробнее в <a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Политике конфиденциальности</a>.</p>
+    <div class="cookie-note"><p><a href="/legal/privacy-policy.html" target="_blank" rel="noopener">Cookie</a> для работы сайта и аналитики</p>
+      <button type="button" id="cookie-settings" class="cookie-link">Настройки</button></div>
     <div class="cookie-actions">
       <button type="button" id="cookie-accept" class="cookie-btn">Разрешить все</button>
       <button type="button" id="cookie-decline" class="cookie-btn secondary">Только необходимые</button>
-      <button type="button" id="cookie-settings" class="cookie-link">Настройки</button>
     </div>
   </div>
   <div id="cookie-panel" class="cookie-panel" hidden>
