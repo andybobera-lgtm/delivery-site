@@ -30,9 +30,13 @@ app.use((req, res, next) => {
   // Если зашли по http (не https) — перенаправляем на https (только для обычных страниц; вебхук ЮKassa не трогаем)
   const proto = req.get('x-forwarded-proto');
   if (proto === 'http' && !IS_LOCAL && (req.method === 'GET' || req.method === 'HEAD')) {
-    return res.redirect(301, 'https://' + req.get('host') + req.originalUrl);
+    return res.redirect(301, siteOrigin + req.originalUrl);
   }
   if (proto === 'https') res.set('Strict-Transport-Security', 'max-age=15552000'); // 180 дней: браузер сам будет ходить по https
+  if (/^\/(?:api(?:\/|$)|admin-orders\.html$|order-success\.html$)/i.test(req.path)) {
+    res.set('Cache-Control', 'private, no-store');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+  }
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'SAMEORIGIN');
   res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -40,6 +44,11 @@ app.use((req, res, next) => {
   // Часть политики CSP: запрещаем встраивать сайт в чужие страницы, чужие <base> и формы, плагины.
   // (Полный запрет сторонних скриптов не включаем: Яндекс.Карты требуют широких разрешений.)
   res.set('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'");
+  if (/^\/(?:admin-orders|order-success)\.html$/i.test(req.path)) {
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('X-Frame-Options', 'DENY');
+    res.set('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+  }
   next();
 });
 
@@ -54,8 +63,8 @@ app.use(express.json({ limit: '50kb' }));
 
 // ---------- Защита: ограничение числа запросов ----------
 function clientIp(req) {
-  const xff = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return xff || req.socket.remoteAddress || 'unknown';
+  // Express учитывает настройку доверенного прокси.
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 function makeLimiter(windowMs, max) {
   const hits = new Map();
@@ -188,12 +197,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // --- Проверка: где хранятся заказы (откройте адрес-сайта/api/health) ---
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, ordersStorage: db.getMode() });
+  res.json({ ok: true });
 });
 
 // --- Условия доставки для сайта (корзина берёт отсюда цифры) ---
 app.get('/api/config', (req, res) => {
   res.json({
+    serverTime: Date.now(),
     zones: deliveryRules.zones,
     kitchen: deliveryRules.kitchen,
     giftFrom: deliveryRules.giftFrom, giftProductId: GIFT_PRODUCT_ID,
@@ -265,9 +275,26 @@ app.get('/api/products', async (req, res) => {
   }
 });
 
+// Приём заказов с 10:00 включительно до 22:00 по Москве.
+// Оплаченные ранее заказы и уведомления банка обрабатываем круглосуточно.
+const kitchenClock = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Europe/Moscow', hour: '2-digit', hourCycle: 'h23',
+});
+function rejectIfClosed(res) {
+  const serverTime = Date.now();
+  const hour = Number(kitchenClock.format(serverTime));
+  if (hour >= 10 && hour < 22) return false;
+  res.status(409).json({
+    code: 'KITCHEN_CLOSED', serverTime,
+    error: 'Принимаем заказы ежедневно с 10:00 до 22:00 по Москве.',
+  });
+  return true;
+}
+
 // --- Приём нового заказа ---
 app.post('/api/orders', orderLimiter, async (req, res) => {
   try {
+    if (rejectIfClosed(res)) return;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { items, customer: rawCustomer } = body;
 
@@ -329,12 +356,12 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
     for (const raw of items) {
       const item = raw && typeof raw === 'object' ? raw : {};
       const product = typeof item.id === 'string' ? products.find((p) => p.id === item.id && !p.stop) : null;
-      if (!product) continue;
+      if (!product) return res.status(400).json({ error: 'Одно из блюд недоступно. Обновите меню и проверьте корзину.' });
 
       if (product.type === 'variant') {
         // Товар с выбором варианта (например, хинкал с разным мясом)
         const variant = (product.variants || []).find((v) => v.id === item.variantId);
-        if (!variant) continue;
+        if (!variant) return res.status(400).json({ error: 'Обновите меню и выберите доступный вариант блюда.' });
         const qty = toInt(item.qty, 1, 50);
         if (qty === null) return res.status(400).json({ error: 'Неверное количество' });
         total += variant.price * qty;
@@ -373,7 +400,7 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
         });
       } else {
         // Обычный товар без вариантов
-        if (typeof product.price !== 'number') continue; // товары без цены заказать нельзя
+        if (typeof product.price !== 'number') return res.status(400).json({ error: 'Цена блюда недоступна. Обновите меню.' }); // товары без цены заказать нельзя
         const qty = toInt(item.qty, 1, 50);
         if (qty === null) return res.status(400).json({ error: 'Неверное количество' });
         total += product.price * qty;
@@ -399,6 +426,9 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
       orderItems.push({ id: GIFT_PRODUCT_ID, name: `${gift?.name || 'Чуду'} — в подарок`, price: 0, qty: 1, gift: true });
     }
 
+    if (body.expectedTotal != null && body.expectedTotal !== total) {
+      return res.status(409).json({error: 'Сумма изменилась. Обновите страницу и проверьте корзину перед оплатой.'});
+    }
     const orderId = uuidv4();
     const order = {
       id: orderId,
@@ -417,6 +447,7 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
     order.consentPdAt = order.createdAt; // когда дано согласие на обработку ПДн
 
     // --- Создаём платёж в ЮKassa ---
+    if (rejectIfClosed(res)) return;
     const paymentResponse = await fetch('https://api.yookassa.ru/v3/payments', {
       method: 'POST',
       headers: {
@@ -458,16 +489,21 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
 
     if (!paymentResponse.ok) {
       // В журнал — только код и описание ошибки (без данных покупателя), покупателю — общее сообщение
-      console.error('Ошибка ЮKassa:', paymentResponse.status, payment && payment.code, payment && payment.description);
+      console.error('Ошибка ЮKassa:', paymentResponse.status, payment && payment.code);
       return res.status(502).json({ error: 'Не удалось создать платёж. Попробуйте ещё раз чуть позже.' });
     }
 
     order.paymentId = payment.id;
 
+    // Банк мог ответить уже после закрытия. Ссылку в таком случае не выдаём.
+    if (rejectIfClosed(res)) return;
     await db.addOrder(order);
+    if (rejectIfClosed(res)) return;
 
     res.json({
       orderId,
+      total,
+      serverTime: Date.now(),
       confirmationUrl: payment.confirmation.confirmation_url,
     });
   } catch (err) {
@@ -696,7 +732,7 @@ app.post('/api/admin/orders/:id/reject', adminAuth, async (req, res) => {
       refund = await refundPayment({ ...order, rejectReason: reason });
     } catch (e) {
       console.error('Возврат не прошёл:', e.message);
-      return res.status(502).json({ error: 'Не удалось вернуть деньги через ЮKassa (' + String(e.message).slice(0, 120) + '). Заказ не отклонён — попробуйте ещё раз или верните деньги в кабинете ЮKassa.' });
+      return res.status(502).json({ error: 'Не удалось вернуть деньги через ЮKassa. Заказ не отклонён — попробуйте ещё раз или верните деньги в кабинете ЮKassa.' });
     }
     // 2) курьер Яндекса (если уже вызван) — отменяем, ошибка не критична
     let courierNote = '';
@@ -794,7 +830,7 @@ const pubMsg = (m) => ({ id: m.id, sender: m.sender, text: m.text, at: m.at });
 
 app.get('/api/chat', async (req, res) => {
   try {
-    const key = String(req.query.key || '');
+    const key = String(req.get('x-chat-key') || '');
     if (!CHAT_KEY_RE.test(key)) return res.status(400).json({ error: 'Неверный ключ' });
     res.set('Cache-Control', 'no-store');
     res.json((await db.chatMessages(key, req.query.after)).map(pubMsg));
