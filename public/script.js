@@ -1,3 +1,65 @@
+// Общий счётчик для меню, отдельных страниц блюд и статуса оплаты.
+(() => {
+  if (window.__syncMetrics) return;
+  try { localStorage.removeItem('adminKey'); } catch {}
+  const ID = 114152765;
+  const KEY = 'cookie_consent_v2';
+  let started = false;
+  function consent() {
+    try { return localStorage.getItem(KEY) === '1'; } catch { return false; }
+  }
+  function sync() {
+    const allowed = consent();
+    window['disableYaCounter' + ID] = !allowed;
+    if (!allowed) {
+      if (started) {
+        document.cookie.split(';').forEach(pair => {
+          const name = pair.split('=')[0].trim();
+          if (/^_ym[\w-]*$/.test(name)) {
+            for (const suffix of ['', '; domain=' + location.hostname])
+              document.cookie = name + '=; Max-Age=0; path=/' + suffix;
+          }
+        });
+      }
+      return;
+    }
+    if (started) return;
+    started = true;
+    window.ym = window.ym || function () { (window.ym.a = window.ym.a || []).push(arguments); };
+    window.ym.l = Date.now();
+    const tag = document.createElement('script');
+    tag.async = true;
+    tag.src = 'https://mc.yandex.ru/metrika/tag.js?id=' + ID;
+    document.head.appendChild(tag);
+    window.ym(ID, 'init', {webvisor:false, clickmap:false, trackLinks:true, accurateTrackBounce:true});
+  }
+  window.__syncMetrics = sync;
+  window.__goal = (event,params={},callback) => {
+    try {
+      if (!started || !consent()) return false;
+      window.ym(ID,'reachGoal',event,params,callback);
+      return true;
+    } catch { return false; }
+  };
+  window.addEventListener('storage',e=>{ if (e.key===KEY || e.key===null) sync(); });
+  window.addEventListener('pageshow',sync);
+  sync();
+})();
+
+// Обновляем текущую страницу, сохраняя корзину и раздел меню.
+const brandLink = document.querySelector('.site-header .brand');
+if (brandLink) {
+  brandLink.href = location.pathname + location.search;
+  brandLink.addEventListener('click', e => {
+    if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    history.scrollRestoration = 'manual';
+    history.replaceState(history.state,'',location.pathname+location.search);
+    window.scrollTo({top:0,left:0,behavior:'instant'});
+    location.reload();
+  });
+}
+
 let products = [];
 let cart = {};
 let cutleryCount = 0;
@@ -37,13 +99,14 @@ function saveCart() {
 }
 function saveCustomer() {
   try {
-    localStorage.setItem(CUSTOMER_KEY, JSON.stringify({
+    sessionStorage.setItem(CUSTOMER_KEY, JSON.stringify({
       name: document.getElementById('name').value,
       phone: document.getElementById('phone').value,
     }));
   } catch (e) {}
 }
 function restoreCart() {
+  try { localStorage.removeItem(CUSTOMER_KEY); } catch {}
   try {
     const saved = JSON.parse(localStorage.getItem(CART_KEY) || 'null');
     if (saved && saved.cart) {
@@ -70,7 +133,7 @@ function restoreCart() {
       });
       if (Number.isFinite(saved.cutleryCount)) cutleryCount = Math.max(0, saved.cutleryCount);
     }
-    const cust = JSON.parse(localStorage.getItem(CUSTOMER_KEY) || 'null');
+    const cust = JSON.parse(sessionStorage.getItem(CUSTOMER_KEY) || 'null');
     if (cust) {
       if (cust.name) document.getElementById('name').value = cust.name;
       if (cust.phone) document.getElementById('phone').value = cust.phone;
@@ -104,7 +167,7 @@ function itemSize(p) {
 }
 function safeText(value) {
   const span = document.createElement('span');
-  span.textContent = value || '';
+  span.textContent = value ?? '';
   return span.innerHTML;
 }
 function descriptionBlock(p) {
@@ -397,6 +460,7 @@ function addSimpleToCart(product, amount = 1) {
 function changeSimpleQty(product, delta) {
   const key = product.id;
   if (!cart[key]) return;
+  if (delta>0 && cart[key].qty>=50) return;
   cart[key].qty += delta;
   if (cart[key].qty <= 0) delete cart[key];
   renderCartWidgets();
@@ -484,10 +548,10 @@ function nutritionHtml(nutrition) {
         <button type="button" class="nutrition-tab ${hasPortion ? '' : 'active'}" data-mode="100">На 100 г</button>
       </div>
       <div class="nutrition-tiles">
-        <div class="nutrition-tile"><span class="nutrition-value" data-field="kcal">${initial.kcal}</span><span class="nutrition-label">ккал</span></div>
-        <div class="nutrition-tile"><span class="nutrition-value" data-field="protein">${initial.protein}</span><span class="nutrition-label">белки</span></div>
-        <div class="nutrition-tile"><span class="nutrition-value" data-field="fat">${initial.fat}</span><span class="nutrition-label">жиры</span></div>
-        <div class="nutrition-tile"><span class="nutrition-value" data-field="carbs">${initial.carbs}</span><span class="nutrition-label">углеводы</span></div>
+        <div class="nutrition-tile"><span class="nutrition-value" data-field="kcal">${safeText(initial.kcal)}</span><span class="nutrition-label">ккал</span></div>
+        <div class="nutrition-tile"><span class="nutrition-value" data-field="protein">${safeText(initial.protein)}</span><span class="nutrition-label">белки</span></div>
+        <div class="nutrition-tile"><span class="nutrition-value" data-field="fat">${safeText(initial.fat)}</span><span class="nutrition-label">жиры</span></div>
+        <div class="nutrition-tile"><span class="nutrition-value" data-field="carbs">${safeText(initial.carbs)}</span><span class="nutrition-label">углеводы</span></div>
       </div>
     </div>
   `;
@@ -532,7 +596,7 @@ function pickerShell(product, bodyHtml, footerHtml) {
     <div class="picker-scroll">
       <div class="picker-photo" style="${thumbData.style}">${thumbData.text}</div>
       <div class="picker-header">
-        <h3>${product.name}</h3>
+        <h3>${safeText(product.name)}</h3>
       </div>
       <div class="picker-body">${bodyHtml}</div>
     </div>
@@ -608,8 +672,8 @@ function openVariantPicker(product) {
       return `
         <div class="variant-option" data-variant-id="${v.id}">
           <div class="variant-option-info">
-            <div>${v.label}</div>
-            <div class="product-meta">${v.weight}</div>
+            <div>${safeText(v.label)}</div>
+            <div class="product-meta">${safeText(v.weight)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:12px;">
             <span class="variant-option-price">${v.price} ₽</span>
@@ -670,7 +734,7 @@ function openComboPicker(product) {
       const plusDisabled = atTotalLimit || atMeatLimit;
       return `
         <div class="combo-option-row" data-opt-row="${o.id}">
-          <span class="combo-option-name">${o.name}</span>
+          <span class="combo-option-name">${safeText(o.name)}</span>
           ${choiceControl(count, o.id, plusDisabled)}
         </div>
       `;
@@ -763,6 +827,7 @@ async function loadDeliveryConfig() {
     const response = await fetch('/api/config', { cache: 'no-store' });
     if (!response.ok) throw new Error('config unavailable');
     const config = await response.json();
+    syncKitchenClock(config.serverTime);
     if (!config.zones?.length || !Array.isArray(config.kitchen) || !config.giftFrom) {
       throw new Error('config incomplete');
     }
@@ -837,11 +902,11 @@ function renderDeliveryBar() {
     chips.push({ pct: 100, ico: '📍', title: `Минимум от ${money(minimum)}`,
       text: 'выберите адрес для уточнения' });
   }
-  if (deliveryZone && sub >= minimum && sub < deliveryZone.freeFrom) {
+  if (deliveryZone && sub >= minimum && sub < deliveryZone.freeFrom && deliveryZone.freeFrom - sub <= 500) {
     const { freeFrom } = deliveryZone;
     chips.push({ pct: sub / freeFrom * 100, ico: '🛵', title: `Ещё ${money(freeFrom - sub)}`, text: 'до бесплатной доставки' });
   }
-  chips.push(sub >= giftFrom
+  if (sub >= giftFrom - 500) chips.push(sub >= giftFrom
     ? { pct: 100, done: true, ico: '🎁', title: 'Чуду в подарок', text: 'доставка бесплатно в пределах 3 км' }
     : { pct: sub / giftFrom * 100, ico: '🎁', title: `Ещё ${money(giftFrom - sub)}`, text: 'до чуду в подарок' });
   const feeText = deliveryZone ? (deliveryCost() ? money(deliveryCost()) : 'бесплатно') : 'по адресу';
@@ -853,6 +918,7 @@ function renderDeliveryBar() {
           <span class="db-chip-text"><b>${c.title}</b><span>${c.text}</span></span>
         </button>`).join('')}
     </div>
+    ${sub >= giftFrom - 1000 && sub < giftFrom - 500 ? `<p class="gift-note">Чуду в подарок при заказе от ${money(giftFrom)}</p>` : ''}
     <button type="button" class="db-line" data-info="1">🛵 Доставка ${feeText}<span>Условия доставки ›</span></button>
   `;
   box.querySelectorAll('[data-info]').forEach((b) => b.addEventListener('click', openDeliveryInfo));
@@ -921,8 +987,14 @@ function renderTotals() {
       return;
     }
     const minimum = deliveryZone?.minimum ?? zones[0].minimum;
+    const hours = kitchenHours();
+    if (!hours.open) {
+      btn.disabled = true;
+      btn.textContent = hours.text;
+      return;
+    }
     const belowMin = sub < minimum;
-    btn.disabled = belowMin;
+    btn.disabled = belowMin || !!document.getElementById('checkout-form').dataset.sending;
     btn.textContent = belowMin
       ? (sub === 0 ? 'Корзина пуста' : `Добавьте ещё на ${money(minimum - sub)}`)
       : 'Оформить и оплатить';
@@ -1055,7 +1127,7 @@ function renderCartLines() {
       g.innerHTML = `
         <div class="cart-line-thumb" style="${t.style}">${t.text}</div>
         <div class="cart-line-info">
-          <span class="cart-line-name">${gp.name}</span>
+          <span class="cart-line-name">${safeText(gp.name)}</span>
           <span class="gift-badge">🎁 В подарок</span>
         </div>
         <div class="cart-line-side"><span class="cart-line-price gift-free">0 ₽</span></div>`;
@@ -1066,68 +1138,186 @@ function renderCartLines() {
   totalEl.textContent = cartTotal() + ' ₽';
 }
 
-// В один клик добавляем только готовые блюда, не требующие выбора варианта.
+// Группы дополнений указаны в порядке предпочтения. Цены и наличие — из текущего меню.
+const pairings = {
+  grill: ['adjika','garlic','vegetables','drink','sauce','grilled','greens'],
+  lula: ['adjika','garlic','mors','salad','drink'],
+  hinkal: ['mors','kompot','lemonade','greens','dessert'],
+  chudu: ['mors','kompot','lemonade','salad','dessert'],
+  bread: ['lemonade','mors','kompot','vegetables','greek','dessert','salad'],
+  pizza: ['cola','lemonade','garlic','dessert','salad','drink'],
+  plov: ['vegetables','kompot','mors','pahlava'],
+  manty: ['cream','adjika','drink','salad'],
+  kurze: ['cream','drink','salad','dessert'],
+  lagman: ['drink','vegetables','dessert'],
+  soup: ['greens','drink','salad'],
+  meatSet: ['drink','salad','sauce'],
+  chuduSet: ['drink','dessert'],
+  salad: ['hot','drink'],
+  dessert: ['drink','dessert'],
+  other: ['drink','salad']
+};
+function mealKind(p) {
+  if (p.id.startsWith('set-')) return 'meatSet';
+  if (p.id.startsWith('combo-chudu')) return 'chuduSet';
+  if (p.id.startsWith('lyulya-')) return 'lula';
+  if (p.id.startsWith('lagman-')) return 'lagman';
+  if (p.id.startsWith('manty-')) return 'manty';
+  if (p.id.startsWith('plov-')) return 'plov';
+  return ({'Неаполитанская пицца':'pizza', 'Выпечка':'bread','Курзе':'kurze',
+    'Супы':'soup','Шашлык':'grill','Хинкал':'hinkal','Чуду':'chudu',
+    'Салаты':'salad','Десерты':'dessert','Напитки':'drink','Соусы':'sauce'})[p.category] || 'other';
+}
 function recommendations(sub, zone) {
-  const ids = new Set(Object.values(cart).map(l => l.productId));
-  const order = products.filter(p => ids.has(p.id));
-  const tags = new Set(order.map(p => p.category));
-  const company = order.some(p => p.id.startsWith('set-'));
-  const preferences = [];
-  if (company) preferences.push('Напитки', 'Салаты');
-  if (tags.has('Шашлык')) preferences.push('Соусы', 'veggie-grill', 'Лаваш');
-  if (tags.has('Хинкал')) preferences.push('Чуду', 'napitok-kompot');
-  if (tags.has('Неаполитанская пицца')) preferences.push('Напитки', 'Десерты');
-  if (tags.has('Чуду') || order.some(p => p.type === 'combo')) preferences.push('Айран','Напитки');
-  if (ids.has('plov-uzbeksky')) preferences.push('Салаты', 'Напитки');
-  if (!preferences.length) preferences.push('Напитки','Чуду','Салаты','Десерты');
-
-  const min = zone?.minimum ?? zones[0]?.minimum;
-  let gap = 0, heading = 'К вашему заказу', save = 0;
-  if (sub < min) {
-    gap = min - sub;
+  const count = p => totalQtyForProduct(p.id);
+  const ordered = products.filter(p => count(p));
+  const mains = ordered.filter(p => !['salad','drink','dessert','sauce'].includes(mealKind(p)));
+  const kinds = new Set((mains.length ? mains : ordered).map(mealKind));
+  const portions = {'set-meat-6':6,'set-assorti-4':4,'set-meat-2':2,'combo-chudu-two':2,'combo-chudu-big':4};
+  const guests = Math.max(1,(mains.length ? mains : ordered.filter(p=>['salad','dessert'].includes(mealKind(p))))
+    .reduce((n,p) => n + count(p)*(portions[p.id] || 1),0));
+  const already = type => ordered.filter(p=>mealKind(p)===type).reduce((n,p)=>n+count(p),0);
+  const drinks = already('drink'), sweets = already('dessert'), salads = already('salad');
+  const pref = [...kinds].filter(k=>pairings[k]).map(k => pairings[k]);
+  if (!pref.length) pref.push(pairings.other);
+  const minimum = zone?.minimum ?? zones[0]?.minimum;
+  const toFree = zone ? zone.freeFrom - sub : 0;
+  let gap = 0, save = 0, heading = 'К вашему заказу', target = '';
+  if (sub < minimum) {
+    target = 'min'; gap = minimum - sub;
     heading = `Ещё ${money(gap)} до минимума${zone ? '' : ' в зоне до 1 км'}`;
-  } else if (zone && sub < zone.freeFrom) {
-    gap = zone.freeFrom - sub;
-    heading = `Ещё ${money(gap)} до бесплатной доставки`;
-    save = zone.fee;
-  } else if (sub < giftFrom && giftFrom - sub <= 500) {
-    gap = giftFrom - sub;
+  } else if (giftFrom > sub && giftFrom - sub <= 500) {
+    target = 'gift'; gap = giftFrom - sub;
     heading = `Ещё ${money(gap)} до чуду в подарок`;
+  } else if (toFree > 0 && toFree <= 500) {
+    target = 'free'; gap = toFree; save = zone.fee;
+    heading = `Ещё ${money(gap)} до бесплатной доставки`;
   }
-
-  const choices = [];
+  const quick = {
+    'sous-adjika':'adjika','sous-slivochny-chesnok':'garlic','sous-smetana':'cream',
+    'napitok-mors':'mors','napitok-kompot':'kompot','napitok-cola':'cola',
+    'salat-ovoshnoy':'vegetables','salat-grechesky':'greek','veggie-grill':'grilled',
+    'chudu-zelen':'greens','pahlava':'pahlava'
+  };
+  const options = [];
   for (const p of products) {
-    if (p.stop || ids.has(p.id) || (p.type && p.type !== 'simple') || !Number.isFinite(p.price) || p.price <= 0) continue;
-    const drink = p.category === 'Напитки';
-    const rank = preferences.findIndex(key => key === p.category || key === p.id || p.name.includes(key));
-    if (!gap && rank < 0) continue;
-    if (sub >= giftFrom && p.id === giftProductId) continue;
-    const qty = drink ? (company ? 2 : gap > p.price && gap <= 2*p.price ? 2 : 1) : 1;
-    const total = p.price * qty;
-    const group = rank < 0 ? 99 : rank;
-    const score = gap ? (total < gap ? 5000 + gap - total : total - gap) +
-      (p.category === 'Чуду' && !save ? -65 : 0) +
-      (group === 99 ? 80 : group * 5) : group;
-    choices.push({p, qty, total, score, group});
+    if (p.stop || (p.type && p.type !== 'simple') || !Number.isFinite(p.price) || p.price <= 0) continue;
+    if (count(p) || (p.id === giftProductId && sub >= giftFrom)) continue;
+    const type = mealKind(p);
+    if (type === 'drink' && drinks >= guests && target !== 'gift') continue;
+    if (type === 'dessert' && sweets && guests < 4) continue;
+    if (type === 'salad' && salads >= guests) continue;
+    if (type === 'sauce' && already('sauce') >= guests) continue;
+    if (type === 'chudu' && (kinds.has('pizza') || kinds.has('bread'))) continue;
+    if (p.id==='veggie-grill' && ordered.some(x=>x.id==='koreika-lamb')) continue;
+    const tag = quick[p.id] || (p.id.startsWith('napitok-') && /натахтари|лимонад/i.test(p.name) ? 'lemonade' : '');
+    const keys = [tag,type];
+    if (/^(plov-|shashlyk-|lyulya-|manty-)/.test(p.id) && !kinds.has('dessert')) keys.push('hot');
+    if (target === 'gift' && gap <= 200 && type === 'drink') keys.push('bonus');
+    const ranks = pref.map(list=>list.findIndex(x=>keys.includes(x))).filter(n=>n>=0);
+    if (!ranks.length && !keys.includes('bonus')) continue;
+    let rank = Math.min(8,...ranks);
+    if (type==='drink' && drinks>=guests) rank+=6;
+    if (type==='dessert' && sweets) rank+=7;
+    if (p.id==='tort-kapriz') rank-=0.5;
+    if (type==='grill' && kinds.has('salad') && p.id!=='shashlyk-chicken') rank+=2;
+    if (kinds.has('pizza') && drinks>=guests && !sweets && type==='dessert') rank=p.id==='tort-kapriz' ? -1 : 0;
+    options.push({p,type,tag,rank});
   }
-  choices.sort((a,b) => a.score - b.score || Number(b.p.id === 'napitok-kompot') - Number(a.p.id === 'napitok-kompot'));
-  let selected = choices;
-  if (gap) {
-    const enough = choices.filter(x => x.total >= gap);
-    if (enough.length) {
-      // Не занимаем весь ряд разными вкусами одного напитка.
-      const close = enough.filter(x => x.total <= enough[0].total + 100);
-      const drink = close.find(x => x.p.category === 'Напитки');
-      const featured = close.filter(x => x.p.category !== 'Напитки' || x === drink);
-      selected = [...featured, ...enough.filter(x => !featured.includes(x))];
+  const candidates = [];
+  const groupDrink = (kinds.has('chuduSet') || kinds.has('meatSet')) && guests-drinks>=2;
+  function consider(parts) {
+    const total = parts.reduce((sum,o)=>sum+o.p.price,0);
+    if (total < gap) return;
+    const nDrink = parts.filter(o=>o.type==='drink').length;
+    if (parts.length > 1 && parts.some(o=>o.type==='sauce' || o.type==='grill')) return;
+    if (nDrink && nDrink < 2 && groupDrink && !gap) return;
+    if (nDrink > 2 && guests < 3) return;
+    if (parts.length>1 && new Set(parts.filter(o=>o.type!=='drink').map(o=>o.type)).size !== parts.length-nDrink) return;
+    if (nDrink===2 && parts.length===2 && parts[0].p===parts[1].p && parts[0].tag!=='lemonade' && options.filter(o=>o.type==='drink').length>1) return;
+    if (nDrink===3 && parts.some(o=>o.tag!==parts[0].tag)) return;
+    const signature = parts.map(o=>o.type).sort().join('+');
+    const ids = parts.map(o=>o.p.id);
+    let score = parts.reduce((n,o)=>n+o.rank*9,0);
+    if (gap) score += total-gap + (parts.length-1)*22;
+    if (nDrink===2 && ids.includes('napitok-mors') && ids.includes('napitok-kompot')) score-=40;
+    if (nDrink===2 && parts.length===2 && parts.every(o=>o.tag==='lemonade') && parts[0].p!==parts[1].p) return;
+    if (nDrink===2 && parts.some(o=>o.tag==='lemonade') && parts[0].tag!==parts[1].tag) score+=18;
+    if (parts.length===1 && parts[0].tag==='mors') score-=2;
+    if (signature==='dessert+salad' && ids.includes('pahlava') && ids.includes('salat-ovoshnoy')) score-=35;
+    if (signature==='drink+salad' && ids.includes('salat-baklazhany') && ids.includes('napitok-mors')) score-=30;
+    candidates.push({parts,total,signature,score});
+  }
+  for (let i=0;i<options.length;i++) {
+    const a=options[i];
+    consider([a]);
+    if ((!gap && !groupDrink) || (gap && a.p.price>=gap)) continue;
+    for (let k=i;k<options.length;k++) {
+      const b=options[k];
+      if (!gap && (a.type!=='drink'||b.type!=='drink')) continue;
+      if (gap && b.p.price>=gap) continue;
+      consider([a,b]);
+      if (!gap || a.p.price+b.p.price>=gap) continue;
+      for(let m=k;m<options.length;m++) {
+        const c=options[m];
+        if (a.p.price+c.p.price>=gap || b.p.price+c.p.price>=gap) continue;
+        consider([a,b,c]);
+      }
     }
-  } else {
-    // Чередуем группы, чтобы, например, рядом с напитком был и десерт.
-    const groups = new Set();
-    const first = choices.filter(x => !groups.has(x.group) && groups.add(x.group));
-    selected = [...first, ...choices.filter(x => !first.includes(x))];
   }
-  return {heading, gap, save, selected:selected.slice(0,4)};
+  candidates.sort((a,b)=>a.score-b.score);
+  const selected = [];
+  const used = new Set();
+  for (const pick of candidates) {
+    if (selected.length===4) break;
+    if (target==='gift' && gap<=150 && selected.some(x=>x.signature==='drink') && pick.signature!=='drink') continue;
+    if (gap && gap<=100 && selected.length && pick.total > gap+120) continue;
+    const single = pick.parts.length===1;
+    const signature=pick.signature;
+    const limit = single ? (signature==='drink' ? (gap<=200 ? 3 : 1) : 2) : (signature==='drink+drink'?2:1);
+    if (selected.filter(x=>x.signature===signature).length>=limit) continue;
+    if (pick.parts.every(o=>used.has(o.p.id))) continue;
+    if (!gap && kinds.has('salad') && signature!=='drink' && selected.filter(x=>x.signature!=='drink').length>=2) continue;
+    if (signature==='drink+drink' && selected.some(x=>x.signature===signature && x.parts.every(o=>o.tag==='lemonade')) && pick.parts.every(o=>o.tag==='lemonade')) continue;
+    if (signature==='drink+drink' && selected.some(x=>x.signature===signature && !x.parts.every(o=>o.tag==='lemonade')) &&
+        !pick.parts.every(o=>o.tag==='lemonade')) continue;
+    if (gap && selected.length && pick.total > gap + 160) continue;
+    if (signature==='drink' && selected.some(x=>x.signature==='drink' && x.parts[0].tag===pick.parts[0].tag)) continue;
+    selected.push(pick);
+    pick.parts.forEach(o=>used.add(o.p.id));
+  }
+  if (!gap && kinds.has('pizza') && drinks>=guests && !sweets && selected.some(x=>x.signature==='dessert')) {
+    heading='Оставили место для десерта?';
+    return {heading,save,selected:selected.filter(x=>x.signature==='dessert')};
+  }
+  if (!gap && (kinds.has('grill') || kinds.has('lula'))) heading='К мясу рекомендуем';
+  if (!gap && kinds.has('hinkal') && selected[0]?.signature==='drink') {
+    heading='Что будете пить?';
+    return {heading,save,selected:selected.filter(x=>x.signature==='drink')};
+  }
+  if (target==='gift' && selected[0]?.signature==='drink') heading='Добавьте напиток и получите чуду в подарок';
+  if (target==='min' && kinds.size===1 && kinds.has('pizza')) heading='Что добавить к пицце?';
+  if (target==='min' && kinds.size===1 && kinds.has('plov')) heading='Что добавить к плову?';
+  if (target==='min' && kinds.has('bread')) {
+    if (kinds.size===1) heading='Что добавить к хачапури?';
+    selected.sort((a,b)=>Number(a.signature==='drink+drink' && a.parts[0].tag==='lemonade') - Number(b.signature==='drink+drink' && b.parts[0].tag==='lemonade'));
+  }
+  return {heading,save,selected};
+}
+
+// Каждое дополнение остаётся отдельной позицией заказа, цены проверяет сервер.
+function addSuggestion(parts) {
+  const quantities = new Map();
+  for (const {p} of parts) quantities.set(p,(quantities.get(p)||0)+1);
+  if (Object.keys(cart).length + [...quantities.keys()].filter(p=>!cart[p.id]).length>40 ||
+      [...quantities].some(([p,n]) => !products.includes(p) || p.stop || totalQtyForProduct(p.id)+n>50)) return;
+
+  for (const [p,n] of quantities) {
+    if (!cart[p.id]) cart[p.id]={productId:p.id,type:'simple',name:p.name,price:p.price,qty:0};
+    cart[p.id].qty+=n;
+  }
+  renderCartWidgets();
+  window.__goal?.('add_to_cart',{item:parts.map(o=>o.p.name).join(' + '),price:parts.reduce((s,o)=>s+o.p.price,0)});
 }
 
 function renderUpsell() {
@@ -1135,8 +1325,9 @@ function renderUpsell() {
   const sub = cartTotal();
   container.replaceChildren();
   if (!sub) return;
-  const {heading, gap, save, selected} = recommendations(sub,deliveryZone);
-  if (!selected.length) return;
+  const {heading,save,selected} = recommendations(sub,deliveryZone);
+  const picks=selected.filter(x=>Object.keys(cart).length+new Set(x.parts.map(o=>o.p.id)).size<=40);
+  if (!picks.length) return;
   container.innerHTML = `
     <div class="cart-upsell-title">${heading}</div>
     <div class="cart-upsell-viewport">
@@ -1145,25 +1336,36 @@ function renderUpsell() {
       <button type="button" class="upsell-arrow upsell-arrow-next" id="upsell-arrow-next" aria-label="Вперёд">›</button>
     </div>`;
   const row = document.getElementById('cart-upsell-row');
-  for (const {p,qty,total} of selected) {
+  for (const {parts,total} of picks) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'upsell-card';
-    card.dataset.id = p.id;
-    const thumb = thumbStyleAndText(p);
-    const name = (qty > 1 ? qty + ' × ' : '') + cardName(p);
-    const delta = total - save;
-    const benefit = save && total >= gap ?
-      (delta > 0 ? `Доплата ${money(delta)} с учётом доставки` : delta === 0 ? 'Итог не изменится' : `Итог ниже на ${money(-delta)}`) : '';
-    card.setAttribute('aria-label', `Добавить ${name} за ${money(total)}. ${benefit}`);
-    card.innerHTML = `
-      <div class="upsell-thumb" style="${thumb.style}">${thumb.text}</div>
-      <div class="upsell-name">${safeText(name)}</div>
+    const items = [...new Set(parts.map(o=>o.p))];
+    card.dataset.id=items.map(p=>p.id).join(',');
+    const name=items.map(p=>{
+      const qty=parts.filter(o=>o.p===p).length;
+      const title=items.length>1 ? ({'napitok-mors':'Морс','napitok-kompot':'Компот','salat-ovoshnoy':'Овощной салат','tort-kapriz':'Дамский каприз'})[p.id] : '';
+      return (qty>1 ? qty+' × ' : '') + (title || cardName(p));
+    }).join(' + ');
+    const delta=total-save;
+    const benefit = save ? (delta > 0 ? `Доплата ${money(delta)} с учётом доставки` : delta===0 ? 'Итог не изменится' : `Итог ниже на ${money(-delta)}`) : '';
+    const caption = parts[0].type==='sauce' ? 'Доп. порция · ' + name : name;
+    card.setAttribute('aria-label',`Добавить ${caption} за ${money(total)}. ${benefit}`);
+    const photos=document.createElement('div');
+    photos.className='suggestion-photos';
+    for (const p of items) {
+      const thumb=thumbStyleAndText(p), tile=document.createElement('div');
+      tile.className='upsell-thumb'; tile.style.cssText=thumb.style; tile.textContent=thumb.text;
+      photos.appendChild(tile);
+    }
+    card.innerHTML=`<div class="upsell-name">${safeText(caption)}</div>
       ${benefit ? `<div class="upsell-benefit">${benefit}</div>` : ''}
       <div class="upsell-price">${money(total)} <b aria-hidden="true">+</b></div>`;
-    card.addEventListener('click', () => addSimpleToCart(p,qty));
+    card.prepend(photos);
+    card.addEventListener('click',()=>addSuggestion(parts),{once:true});
     row.appendChild(card);
   }
+
   const prevBtn = document.getElementById('upsell-arrow-prev');
   const nextBtn = document.getElementById('upsell-arrow-next');
   const scrollStep = () => Math.round(row.clientWidth * 0.8) || 120;
@@ -1218,6 +1420,7 @@ document.getElementById('cutlery-minus').addEventListener('click', () => {
 
 /* ================= КОРЗИНА (ПАНЕЛЬ) ================= */
 function openCart() {
+  checkWorkingHours();
   document.getElementById('cart-drawer').classList.add('open');
   document.getElementById('cart-overlay').classList.add('open');
   document.body.classList.add('cart-open');
@@ -1536,6 +1739,10 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   e.preventDefault();
   const errorEl = document.getElementById('form-error');
   errorEl.textContent = '';
+  if (!kitchenHours().open) {
+    checkWorkingHours();
+    return;
+  }
 
   const keys = Object.keys(cart);
   if (keys.length === 0) {
@@ -1571,44 +1778,84 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     comment: [orderComment, courierComment ? 'Курьеру: ' + courierComment : ''].filter(Boolean).join(' / '),
   };
 
+  if (e.currentTarget.dataset.sending) return;
+  const form = e.currentTarget;
+  const button = document.getElementById('checkout-submit');
+  form.dataset.sending = '1';
+  button.disabled = true;
+  function unlock() {
+    delete form.dataset.sending;
+    renderTotals();
+  }
+  window.addEventListener('pageshow', unlock, {once:true});
   try {
     const res = await fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items, customer, geo: deliveryGeo, cutleryCount, consentPd: document.getElementById('agree-pd').checked }),
+      body: JSON.stringify({ items, customer, geo: deliveryGeo, cutleryCount, expectedTotal:cartTotal()+deliveryCost(), consentPd: document.getElementById('agree-pd').checked }),
     });
     const data = await res.json();
 
-    if (!res.ok) {
+    syncKitchenClock(data.serverTime);
+    if (data.code === 'KITCHEN_CLOSED' || !kitchenHours().open) {
+      unlock();
+      checkWorkingHours();
+      return;
+    }
+    if (!res.ok || !data.confirmationUrl || new URL(data.confirmationUrl).protocol !== 'https:') {
+      unlock();
       errorEl.textContent = data.error || 'Не удалось оформить заказ';
       return;
     }
 
     // Цель «нажал оплатить»: даём Метрике долю секунды отправить событие перед переходом на оплату
     let went = false;
-    const goPay = () => { if (!went) { went = true; window.location.href = data.confirmationUrl; } };
-    if (window.__goal) window.__goal('order_submit', { order_price: data.total || cartTotal() });
-    setTimeout(goPay, 400);
+    const goPay = () => {
+      if (went) return;
+      went = true;
+      if (!kitchenHours().open) {
+        unlock();
+        checkWorkingHours();
+        return;
+      }
+      window.location.href = data.confirmationUrl;
+    };
+    if (!window.__goal?.('order_submit', { order_price: data.total || cartTotal() }, goPay)) goPay();
+    else setTimeout(goPay, 650);
   } catch (err) {
+    unlock();
     errorEl.textContent = 'Ошибка сети, попробуйте ещё раз';
   }
 });
 
 /* ================= Часы работы ================= */
-function hoursText(now) {
-  const hour = Number(new Intl.DateTimeFormat('ru-RU', {
-    timeZone:'Europe/Moscow', hour:'2-digit', hourCycle:'h23'
-  }).format(now));
-  if (hour < 10) return 'Откроемся сегодня в 10:00';
-  return hour < 22 ? 'Принимаем заказы до 22:00' : 'Откроемся завтра в 10:00';
+const kitchenClock = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Europe/Moscow', hour: '2-digit', hourCycle: 'h23',
+});
+let clockOffset = 0;
+let hoursTimer;
+function syncKitchenClock(serverTime) {
+  if (!Number.isFinite(serverTime)) return;
+  clockOffset = serverTime - Date.now();
+  checkWorkingHours();
+}
+function kitchenHours(now = Date.now() + clockOffset) {
+  const hour = Number(kitchenClock.format(now));
+  if (hour < 10) return { open:false, text:'Откроемся сегодня в 10:00' };
+  if (hour >= 22) return { open:false, text:'Откроемся завтра в 10:00' };
+  return { open:true, text:'Принимаем заказы до 22:00' };
 }
 function checkWorkingHours() {
+  const now = Date.now() + clockOffset;
   const banner = document.getElementById('hours-banner');
-  banner.textContent = hoursText(new Date());
+  banner.textContent = kitchenHours(now).text;
   banner.hidden = false;
+  renderTotals();
+  clearTimeout(hoursTimer);
+  hoursTimer = setTimeout(checkWorkingHours, 60000 - (now % 60000));
 }
 checkWorkingHours();
-setInterval(checkWorkingHours, 15000);
+window.addEventListener('pageshow', checkWorkingHours);
 document.addEventListener('visibilitychange', checkWorkingHours);
 
 /* ================= Оферта и политика: открываются поверх страницы ================= */
@@ -1635,45 +1882,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLegal
 
 /* ================= Плашка про cookies ================= */
 (function () {
-  const METRIKA_ID = 114152765;
   const KEY = 'cookie_consent_v2'; // '1' — аналитика разрешена, '0' — только необходимые
   const banner = document.getElementById('cookie-banner');
   const main = document.getElementById('cookie-main');
   const panel = document.getElementById('cookie-panel');
   const chk = document.getElementById('cookie-analytics');
-
-  // Цели Метрики (работают только если человек разрешил аналитику; иначе тихо ничего не делают)
-  window.__goal = function (name, params) {
-    try { if (window.ym && getChoice() === '1') window.ym(METRIKA_ID, 'reachGoal', name, params); } catch (e) {}
-  };
-
-  // Яндекс Метрика запускается только с согласия. Вебвизор и карта кликов выключены.
-  function loadMetrika() {
-    window['disableYaCounter' + METRIKA_ID] = false;
-    if (window.__ymLoaded) return;
-    window.__ymLoaded = true;
-    (function (m, e, t, r, i, k, a) {
-      m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); };
-      m[i].l = 1 * new Date();
-      k = e.createElement(t); a = e.getElementsByTagName(t)[0];
-      k.async = 1; k.src = r; a.parentNode.insertBefore(k, a);
-    })(window, document, 'script', 'https://mc.yandex.ru/metrika/tag.js?id=' + METRIKA_ID, 'ym');
-    window.ym(METRIKA_ID, 'init', {
-      webvisor: false, clickmap: false, trackLinks: true, accurateTrackBounce: true
-    });
-  }
-
-  // Если аналитику отключили: останавливаем счётчик и удаляем его cookie
-  function stopMetrika() {
-    window['disableYaCounter' + METRIKA_ID] = true;
-    document.cookie.split(';').forEach((c) => {
-      const name = c.split('=')[0].trim();
-      if (!/^_ym/.test(name)) return;
-      ['', '; domain=' + location.hostname, '; domain=.' + location.hostname].forEach((d) => {
-        document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/' + d;
-      });
-    });
-  }
 
   function getChoice() {
     try { return localStorage.getItem(KEY); } catch (e) { return null; }
@@ -1681,7 +1894,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLegal
   function save(analytics) {
     try { localStorage.setItem(KEY, analytics ? '1' : '0'); } catch (e) {}
     banner.hidden = true;
-    if (analytics) loadMetrika(); else stopMetrika();
+    window.__syncMetrics?.();
   }
   function showMain() { panel.hidden = true; main.hidden = false; banner.hidden = false; }
   function showSettings() {
@@ -1694,7 +1907,6 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLegal
     banner.hidden ? '0px' : (banner.offsetHeight + 10) + 'px');
   if (window.ResizeObserver) new ResizeObserver(adjustCart).observe(banner);
   const choice = getChoice();
-  if (choice === '1') loadMetrika();
   if (choice === null) showMain();
   adjustCart();
 
