@@ -225,6 +225,7 @@
     </div>
     <div>
       <span id="sound-state">🔇 Звук выключен</span>
+      <button onclick="logout()">Выйти</button>
       <button id="stats-btn" onclick="toggleStats()">📊 Выручка</button>
       <button id="sound-btn" onclick="toggleSound()">Включить звук</button>
     </div>
@@ -295,7 +296,15 @@
     let waitingCount = 0;
   let wakeLock = null;
 
-  function getKey() { return localStorage.getItem('adminKey'); }
+  // Удаляем значение, сохранённое прежними версиями. Ключ живёт только в памяти вкладки.
+  try { localStorage.removeItem('adminKey'); } catch {}
+  let activeKey = '';
+  function getKey() { return activeKey; }
+  function logout() {
+    activeKey = '';
+    location.reload();
+  }
+  window.addEventListener('pageshow', event => { if (event.persisted) logout(); });
   // Пароль отправляем в заголовке (а не в адресе страницы), чтобы он не оседал в журналах
   function authHeaders(extra) { return Object.assign({ 'X-Admin-Key': getKey() || '' }, extra || {}); }
   function esc(s) {
@@ -305,7 +314,10 @@
   function login() {
     const key = document.getElementById('key').value.trim();
     if (!key) return;
-    localStorage.setItem('adminKey', key);
+    if (getKey()) return;
+    document.getElementById('key').value = '';
+    document.getElementById('login-error').textContent = '';
+    activeKey = key;
     checkAndLoad();
   }
   function statusClass(status) {
@@ -622,7 +634,7 @@
       if (!res.ok) return;
       menuItems = await res.json();
       renderTabs();
-      if (currentTab === 'menu' && !editingId && !priceEditId && !detId) renderMenu();
+      if (getKey() && currentTab === 'menu' && !editingId && !priceEditId && !detId) renderMenu();
     } catch (e) { /* нет связи — попробуем позже */ }
   }
 
@@ -976,11 +988,13 @@
     let res;
     try { res = await fetch('/api/admin/orders', { cache: 'no-store', headers: authHeaders() }); }
     catch (e) { showLoadError(); return; } // нет связи с сайтом — попробуем в следующий раз
-    if (res.status === 401) {
-      localStorage.removeItem('adminKey');
+    if (res.status === 401 || res.status === 429) {
+      activeKey = '';
+      document.getElementById('start').style.display = 'none';
+      orders = [];
       document.getElementById('login').style.display = 'block';
       document.getElementById('content').style.display = 'none';
-      document.getElementById('login-error').textContent = 'Неверный пароль';
+      document.getElementById('login-error').textContent = res.status === 429 ? 'Слишком много попыток. Попробуйте позже.' : 'Неверный пароль';
       return;
     }
     if (!res.ok) { showLoadError(); return; }
@@ -993,6 +1007,7 @@
     renderAll();
   }
 
+  let polling = false;
   function checkAndLoad() {
     if (getKey()) {
       document.getElementById('login').style.display = 'none';
@@ -1003,9 +1018,11 @@
       loadMenu();
       loadCourierCfg();
       loadChat();
-      setInterval(loadOrders, REFRESH_MS);
-      setInterval(loadChat, REFRESH_MS);
-      setInterval(() => { if (currentTab === 'menu' && !editingId && !priceEditId && !detId) loadMenu(); }, 15000);
+      if (polling) return;
+      polling = true;
+      setInterval(() => { if (getKey()) loadOrders(); }, REFRESH_MS);
+      setInterval(() => { if (getKey()) loadChat(); }, REFRESH_MS);
+      setInterval(() => { if (getKey() && currentTab === 'menu' && !editingId && !priceEditId && !detId) loadMenu(); }, 15000);
     }
   }
 
