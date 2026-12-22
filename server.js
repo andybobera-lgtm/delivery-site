@@ -201,6 +201,32 @@ app.get('/api/health', (req, res) => {
 });
 
 // --- Условия доставки для сайта (корзина берёт отсюда цифры) ---
+// Только публичные коды способов, подключённых к этому магазину.
+const supportedMethods = ['sbp','bank_card','sberbank'];
+let methodList=[], nextCheck=0, loadingMethods;
+async function availableMethods(){
+  if(Date.now()<nextCheck)return methodList;
+  if(!loadingMethods)loadingMethods=(async()=>{
+    try{
+      const response=await fetch('https://api.yookassa.ru/v3/me',{
+        headers:{Authorization:yookassaAuth()},signal:AbortSignal.timeout(4500)
+      });
+      if(!response.ok)throw Error();
+      const info=await response.json();
+      if(!Array.isArray(info.payment_methods))throw Error();
+      methodList=supportedMethods.filter(m=>info.payment_methods.includes(m));
+      nextCheck=Date.now()+300000;
+    }catch{
+      methodList=[];nextCheck=Date.now()+30000;
+    }finally{loadingMethods=null}
+    return methodList;
+  })();
+  return loadingMethods;
+}
+app.get('/api/payment-methods',async(req,res)=>{
+  res.json({methods:await availableMethods()});
+});
+
 app.get('/api/config', (req, res) => {
   res.json({
     serverTime: Date.now(),
@@ -429,6 +455,10 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
     if (body.expectedTotal != null && body.expectedTotal !== total) {
       return res.status(409).json({error: 'Сумма изменилась. Обновите страницу и проверьте корзину перед оплатой.'});
     }
+    const method=body.paymentMethod ?? 'auto';
+    if(method!=='auto' && (!supportedMethods.includes(method)||!(await availableMethods()).includes(method))){
+      return res.status(400).json({error:'Способ оплаты недоступен. Выберите «Другой» для оплаты через ЮKassa.'});
+    }
     const orderId = uuidv4();
     const order = {
       id: orderId,
@@ -457,6 +487,7 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
       },
       body: JSON.stringify({
         amount: { value: total.toFixed(2), currency: 'RUB' },
+        ...(method==='auto'?{}:{payment_method_data:{type:method}}),
         capture: true,
         confirmation: {
           type: 'redirect',
