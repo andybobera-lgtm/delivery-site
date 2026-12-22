@@ -198,6 +198,15 @@
     .cm { max-width: 90%; }
     #login { margin: 40px auto; }
   }
+
+  #login input[type=checkbox] {width:18px;height:18px;margin:0;accent-color:#487648}
+  #login label {display:flex;align-items:center;text-align:left;gap:8px;font-size:14px;margin:6px 0 16px}
+  #login button {width:100%;min-height:44px}
+  #login button:disabled {opacity:.65;cursor:wait}
+  #login-error,#connection {line-height:1.45}
+  #connection:not(:empty) {padding:12px 14px;background:#fff2cf;border-radius:12px;margin-bottom:12px}
+  #signout {background:#eee9de;color:#382d22}
+  @media(max-width:600px){#top-bar>div:last-child{flex-wrap:wrap}#sound-state{width:100%}}
 </style>
 </head>
 <body>
@@ -205,9 +214,12 @@
 <div id="login">
   <img src="images/logo.png" alt="" style="width:80px;height:80px;object-fit:contain;" />
   <h1>Заказы — вход</h1>
-  <input type="password" id="key" placeholder="Пароль (ADMIN_KEY)" />
-  <button onclick="login()">Войти</button>
-  <p id="login-error" style="color:#c0392b;"></p>
+  <form id="login-form" method="post">
+    <input type="password" id="key" placeholder="Пароль" autocomplete="current-password" aria-label="Пароль" required />
+    <label><input id="remember" type="checkbox" checked /> Запомнить вход на этом устройстве на 30 дней</label>
+    <button id="submit-login" disabled>Войти</button>
+  </form>
+  <p id="login-error" role="status" style="color:#9e371d;"></p>
 </div>
 
 <div id="start" style="display:none;position:fixed;inset:0;z-index:100;background:rgba(21,47,36,.92);color:#fff;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:24px;">
@@ -225,12 +237,13 @@
     </div>
     <div>
       <span id="sound-state">🔇 Звук выключен</span>
-      <button onclick="logout()">Выйти</button>
+      <button type="button" id="signout">Выйти</button>
       <button id="stats-btn" onclick="toggleStats()">📊 Выручка</button>
       <button id="sound-btn" onclick="toggleSound()">Включить звук</button>
     </div>
   </div>
 
+  <div id="connection" role="status"></div>
   <div id="alert">
     <span id="alert-text">🔔 Новый заказ — примите его!</span>
     <button id="alert-sound" onclick="toggleSound()" style="display:none;">Включить звук</button>
@@ -296,30 +309,91 @@
     let waitingCount = 0;
   let wakeLock = null;
 
-  // Удаляем значение, сохранённое прежними версиями. Ключ живёт только в памяти вкладки.
-  try { localStorage.removeItem('adminKey'); } catch {}
+  // Пароль для текущей вкладки и снимок авторизации на доверенном устройстве.
   let activeKey = '';
-  function getKey() { return activeKey; }
-  function logout() {
-    activeKey = '';
-    location.reload();
+  let authenticated = false;
+  let pollingTimer, stopUntil = 0, checking = false, remembered = false;
+  const byId = id => document.getElementById(id);
+  const channel = window.BroadcastChannel ? new BroadcastChannel('besedka.admin.exit') : null;
+  const getKey = () => authenticated && activeKey;
+  function authHeaders(extra) {
+    return Object.assign({ 'X-Admin-Key': activeKey }, extra || {});
   }
-  window.addEventListener('pageshow', event => { if (event.persisted) logout(); });
-  // Пароль отправляем в заголовке (а не в адресе страницы), чтобы он не оседал в журналах
-  function authHeaders(extra) { return Object.assign({ 'X-Admin-Key': getKey() || '' }, extra || {}); }
   function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
-  function login() {
-    const key = document.getElementById('key').value.trim();
-    if (!key) return;
-    if (getKey()) return;
-    document.getElementById('key').value = '';
-    document.getElementById('login-error').textContent = '';
-    activeKey = key;
-    checkAndLoad();
+
+  // Не используем общий localStorage.adminKey, который очищает витрина.
+  // Хранилище принадлежит этому браузеру и домену. Для общего компьютера снимите галочку.
+  async function record(action, value) {
+    const db = await new Promise((ok, fail) => {
+      const open = indexedDB.open('besedka-admin-login-v1',1);
+      open.onupgradeneeded = () => open.result.createObjectStore('session');
+      open.onsuccess = () => ok(open.result);
+      open.onerror = open.onblocked = () => fail(open.error);
+    });
+    try {
+      return await new Promise((ok, fail) => {
+        const tx = db.transaction('session', action==='get' ? 'readonly' : 'readwrite');
+        const table = tx.objectStore('session');
+        const req = action==='put' ? table.put(value,'login') :
+                    action==='get' ? table.get('login') : table.delete('login');
+        tx.oncomplete = () => ok(req.result);
+        tx.onabort = tx.onerror = () => fail(tx.error);
+      });
+    } finally { db.close(); }
   }
+  async function rememberLogin(value) {
+    const key = await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(value));
+    await record('put',{key,iv,data,until:Date.now()+30*86400000});
+  }
+  async function savedLogin() {
+    const entry = await record('get');
+    if (!entry) return '';
+    if (Date.now() >= entry.until) { await record('delete'); return ''; }
+    const bytes = await crypto.subtle.decrypt({name:'AES-GCM',iv:entry.iv},entry.key,entry.data);
+    return new TextDecoder().decode(bytes);
+  }
+  function showLogin(message) {
+    clearTimeout(pollingTimer);
+    activeKey = ''; authenticated = false; remembered = false;
+    stopCycle();
+    orders = []; menuItems = []; chatThreads = []; chatMsgs = []; chatThread = null;
+    waitingCount = 0;
+    byId('list').replaceChildren();
+    byId('content').style.display = 'none';
+    byId('start').style.display = 'none';
+    byId('login').style.display = 'block';
+    byId('key').value = '';
+    byId('submit-login').disabled = false;
+    byId('login-error').textContent = message;
+    document.title = 'Заказы — Дачная Беседка';
+  }
+  async function signOut() {
+    showLogin('Выход…');
+    try { localStorage.removeItem('adminKey'); } catch {}
+    try {
+      await record('delete');
+      channel?.postMessage('exit');
+      location.reload();
+    } catch { byId('login-error').textContent = 'Не удалось очистить сохранённый вход. Очистите данные этого сайта в браузере.'; }
+  }
+  byId('signout').onclick = signOut;
+  if (channel) channel.onmessage = event => { if (event.data==='exit') location.reload(); };
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+  byId('login-form').onsubmit = event => {
+    event.preventDefault();
+    if (checking || Date.now() < stopUntil) return;
+    const value = byId('key').value.trim();
+    if (!value) return;
+    activeKey = value;
+    remembered = false;
+    byId('key').value = '';
+    loadOrders();
+  };
   function statusClass(status) {
     if (status === 'оплачен') return 'status-paid';
     if (status === 'отменён' || status === 'отклонён') return 'status-canceled';
@@ -634,7 +708,7 @@
       if (!res.ok) return;
       menuItems = await res.json();
       renderTabs();
-      if (getKey() && currentTab === 'menu' && !editingId && !priceEditId && !detId) renderMenu();
+      if (currentTab === 'menu' && !editingId && !priceEditId && !detId) renderMenu();
     } catch (e) { /* нет связи — попробуем позже */ }
   }
 
@@ -973,60 +1047,110 @@
     updateRinging();
   }
 
-  let loadedOnce = false;
-  function showLoadError() {
-    if (loadedOnce) return; // уже показывали заказы — не затираем их
-    const onFile = location.protocol === 'file:';
-    document.getElementById('list').innerHTML = `<div class="empty" style="color:#c0392b;font-weight:600;">${
-      onFile
-        ? 'Страница открыта как файл с компьютера, поэтому заказы не загружаются. Откройте её по адресу сайта: https://ВАШ-САЙТ/admin-orders.html'
-        : 'Не удалось загрузить заказы. Проверьте интернет — страница попробует снова сама.'
-    }</div>`;
+  // Запрашиваем список один раз за цикл. Остальные разделы запускаем только после успешного входа.
+  function scheduleOrders(delay) {
+    clearTimeout(pollingTimer);
+    if (activeKey) pollingTimer = setTimeout(loadOrders, delay);
   }
-
+  function waitForServer(seconds) {
+    stopUntil = Date.now()+1000*seconds;
+    const status = byId(authenticated ? 'connection' : 'login-error');
+    byId('submit-login').disabled = true;
+    const update = () => {
+      if (!activeKey) return;
+      const left = Math.ceil((stopUntil-Date.now())/1000);
+      if (left<=0) { status.textContent='Проверяем соединение…'; loadOrders(); return; }
+      status.textContent = 'Сервер временно ограничил запросы. Повторим автоматически через '+
+        Math.floor(left/60)+' мин '+(left%60)+' с. Повторно вводить пароль не нужно.';
+      pollingTimer = setTimeout(update,1000);
+    };
+    clearTimeout(pollingTimer);
+    update();
+  }
   async function loadOrders() {
-    let res;
-    try { res = await fetch('/api/admin/orders', { cache: 'no-store', headers: authHeaders() }); }
-    catch (e) { showLoadError(); return; } // нет связи с сайтом — попробуем в следующий раз
-    if (res.status === 401 || res.status === 429) {
-      activeKey = '';
-      document.getElementById('start').style.display = 'none';
-      orders = [];
-      document.getElementById('login').style.display = 'block';
-      document.getElementById('content').style.display = 'none';
-      document.getElementById('login-error').textContent = res.status === 429 ? 'Слишком много попыток. Попробуйте позже.' : 'Неверный пароль';
+    if (!activeKey || checking || Date.now() < stopUntil) return;
+    clearTimeout(pollingTimer);
+    checking = true;
+    const requestedKey = activeKey;
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(),15000);
+    if (!authenticated) {
+      byId('submit-login').disabled = true;
+      byId('login-error').textContent = 'Загружаем заказы…';
+    }
+    let status=0;
+    try {
+      const res = await fetch('/api/admin/orders', {cache:'no-store',headers:authHeaders(),signal:controller.signal});
+      if (activeKey !== requestedKey) return;
+      status = res.status;
+      if (status === 429) {
+        const seconds = Number(res.headers.get('Retry-After'));
+        waitForServer(seconds > 0 && Number.isFinite(seconds) ? Math.ceil(seconds) : 60);
+        return;
+      }
+      if (status===401 || status===403) {
+        if (remembered) await record('delete').catch(()=>{});
+        showLogin('Вход не подтверждён. Проверьте пароль и войдите снова.');
+        return;
+      }
+      if (!res.ok) throw Error();
+      const fresh = await res.json();
+      if (!Array.isArray(fresh)) throw Error();
+      if (activeKey !== requestedKey) return;
+      const first = !authenticated;
+      byId('connection').textContent = '';
+      if (first) {
+        authenticated = true;
+        byId('login').style.display = 'none';
+        byId('content').style.display = 'block';
+        if (!soundOn) byId('start').style.display = 'flex';
+      }
+      const hadWaiting = orders.some(o => o.status==='оплачен');
+      orders = fresh;
+      if (!hadWaiting && orders.some(o=>o.status==='оплачен')) currentTab='new';
+      renderAll();
+      if (first) {
+        loadMenu(); loadCourierCfg(); loadChat();
+        if (!remembered && byId('remember').checked) {
+          try { await rememberLogin(requestedKey); remembered = true; }
+          catch { byId('connection').textContent='Браузер запретил сохранить вход. Заказы доступны в этой вкладке.'; }
+        }
+      }
+      scheduleOrders(REFRESH_MS);
+    } catch {
+      if (activeKey !== requestedKey) return;
+      const reason = status===200 ? 'Не удалось прочитать список заказов.' :
+        status ? 'Сервер заказов вернул ошибку '+status+'.' : 'Нет связи с сервером заказов.';
+      if (authenticated || remembered) {
+        byId(authenticated ? 'connection':'login-error').textContent=reason+' Повторим автоматически через 10 секунд.';
+        scheduleOrders(10000);
+      } else {
+        byId('submit-login').disabled=false;
+        byId('login-error').textContent=reason+' Повторим автоматически через 10 секунд.';
+        scheduleOrders(10000);
+      }
+    } finally {
+      clearTimeout(timeout);
+      checking=false;
+    }
+  }
+  setInterval(()=>{ if(authenticated && Date.now()>=stopUntil) loadChat(); },REFRESH_MS);
+  setInterval(()=>{ if(authenticated && Date.now()>=stopUntil && currentTab==='menu' && !editingId && !priceEditId && !detId) loadMenu(); },15000);
+  (async () => {
+    if (location.protocol==='file:') {
+      byId('login-error').textContent='Откройте админку на сайте, а не с компьютера.';
       return;
     }
-    if (!res.ok) { showLoadError(); return; }
-    const fresh = await res.json();
-    loadedOnce = true;
-    // если появился новый заказ, а открыта другая вкладка — переключаемся на «Новые»
-    const hadWaiting = orders.some((o) => o.status === 'оплачен');
-    orders = fresh;
-    if (!hadWaiting && orders.some((o) => o.status === 'оплачен')) currentTab = 'new';
-    renderAll();
-  }
-
-  let polling = false;
-  function checkAndLoad() {
-    if (getKey()) {
-      document.getElementById('login').style.display = 'none';
-      document.getElementById('content').style.display = 'block';
-      if (!soundOn) document.getElementById('start').style.display = 'flex';
-      renderTop();
+    byId('login-error').textContent='Проверяем сохранённый вход…';
+    try { activeKey = await savedLogin(); } catch {}
+    if (activeKey) {
+      remembered=true;
       loadOrders();
-      loadMenu();
-      loadCourierCfg();
-      loadChat();
-      if (polling) return;
-      polling = true;
-      setInterval(() => { if (getKey()) loadOrders(); }, REFRESH_MS);
-      setInterval(() => { if (getKey()) loadChat(); }, REFRESH_MS);
-      setInterval(() => { if (getKey() && currentTab === 'menu' && !editingId && !priceEditId && !detId) loadMenu(); }, 15000);
+    } else {
+      byId('submit-login').disabled=false;
+      byId('login-error').textContent='';
     }
-  }
-
-  checkAndLoad();
+  })();
 </script>
 
 </body>
