@@ -229,7 +229,7 @@ app.get('/api/payment-methods',async(req,res)=>{
 
 app.get('/api/config', (req, res) => {
   res.json({
-    serverTime: Date.now(),
+    ...kitchenStatus(),
     zones: deliveryRules.zones,
     kitchen: deliveryRules.kitchen,
     giftFrom: deliveryRules.giftFrom, giftProductId: GIFT_PRODUCT_ID,
@@ -306,17 +306,31 @@ app.get('/api/products', async (req, res) => {
 const kitchenClock = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow', hour: '2-digit', hourCycle: 'h23',
 });
+// Ручное открытие только продлевает приём заказов и не меняет обычное расписание.
+let openUntil=0;
+function kitchenStatus(){
+  const serverTime=Date.now();
+  const hour=Number(kitchenClock.format(serverTime));
+  const scheduled=hour>=10 && hour<22;
+  if(openUntil<=serverTime)openUntil=0;
+  return {serverTime,openUntil,scheduled,open:scheduled||openUntil>0};
+}
+app.get('/api/kitchen', (req,res)=>res.set('Cache-Control','no-store').json(kitchenStatus()));
+app.post('/api/admin/kitchen',adminAuth,(req,res)=>{
+  const hours=req.body?.hours;
+  if(![0,1,2,3].includes(hours))return res.status(400).json({error:'Выберите срок открытия'});
+  openUntil=hours?Date.now()+hours*3600000:0;
+  res.json(kitchenStatus());
+});
 function rejectIfClosed(res) {
-  const serverTime = Date.now();
-  const hour = Number(kitchenClock.format(serverTime));
-  if (hour >= 10 && hour < 22) return false;
+  const state=kitchenStatus();
+  if(state.open)return false;
   res.status(409).json({
-    code: 'KITCHEN_CLOSED', serverTime,
-    error: 'Принимаем заказы ежедневно с 10:00 до 22:00 по Москве.',
+    code:'KITCHEN_CLOSED',...state,
+    error:'Принимаем заказы ежедневно с 10:00 до 22:00 по Москве.',
   });
   return true;
 }
-
 // --- Приём нового заказа ---
 app.post('/api/orders', orderLimiter, async (req, res) => {
   try {
@@ -534,7 +548,7 @@ app.post('/api/orders', orderLimiter, async (req, res) => {
     res.json({
       orderId,
       total,
-      serverTime: Date.now(),
+      ...kitchenStatus(),
       confirmationUrl: payment.confirmation.confirmation_url,
     });
   } catch (err) {
