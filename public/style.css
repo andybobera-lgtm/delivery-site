@@ -1562,3 +1562,77 @@ button:disabled:active { transform: none; }
 .suggestion-photos:has(:nth-child(3)) .upsell-thumb:first-child {grid-row:1/3}
 .cart-upsell-row .upsell-card {width:152px}
 .db-chips .db-chip:only-child {width:100%;flex-basis:100%}
+
+/* Выбор дома и способ передачи заказа */
+#hours-banner:has(#home-location)>button:first-child{border-radius:16px 16px 0 0!important}
+#home-location,#cart-location{display:flex;align-items:center;gap:14px;padding:10px 20px;min-height:48px;width:100%;border:0;background:#f6f8f3;border-radius:0 0 16px 16px;font:inherit;font-weight:650;font-size:16px;color:#152f24;text-align:left;cursor:pointer}
+#home-location:hover,#cart-location:hover{background:#e5efdf}
+#home-location svg{width:46px;flex:none}
+#home-location small{margin-left:auto;font-size:14px;color:#52644f;font-weight:500}
+#home-location span,#cart-location span,#address-summary,#check-address,#handoff .place span{overflow-wrap:anywhere;min-width:0}
+#home-location i,#cart-location i{border:solid #284735;border-width:0 2px 2px 0;padding:4px;transform:rotate(-45deg);margin-right:6px}
+#cart-location{gap:10px;padding:12px;border-radius:14px;margin-bottom:12px;font-size:15px}
+#cart-location span{flex:1}
+#cart-location svg,#handoff svg{flex:none}
+#promo-open[hidden],#map-state[hidden]{display:none}
+.address-map-col{position:relative}
+#map-state{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:center;justify-content:center;align-items:center;gap:12px;text-align:center;padding:12px;color:#36543a;background:#edf4e9}
+#map-state span{width:100%}
+#map-state button,#map-state a{color:inherit;background:white;border:0;border-radius:12px;font:inherit;font-size:14px;padding:12px;cursor:pointer;text-decoration:none}
+#address-modal .product-meta{font-size:14px;line-height:1.4;color:#52644f}
+#address-modal #zone-info{color:#25422a!important;background:#edf4e9;padding:10px;border-radius:10px}
+#address-modal #addr-street{font-size:16px}
+#handoff::backdrop{background:#11231970}
+body:has(#handoff[open]){overflow:hidden}
+#handoff{margin:auto;border:0;background:white;border-radius:24px;padding:24px;width:min(460px,100%);max-width:100%;max-height:96dvh;overflow:auto;overscroll-behavior:contain;font-size:15px;color:#202621;box-shadow:0 8px 40px #14281c20}
+#handoff button{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0}
+#handoff h2{font-size:23px;margin:0 0 18px;letter-spacing:-.7px}
+#handoff .dismiss{float:right;border-radius:50%;background:#f4f3ef;width:34px;height:34px;font-size:22px}
+#handoff .place{display:flex;gap:10px;align-items:center;font-size:15px;font-weight:650;width:100%;text-align:left}
+#handoff .place small{margin-left:auto;color:#487648}
+#handoff .detail{font-size:13px;margin:6px 0 20px 31px;color:#52644f}
+#handoff .modes{display:flex;padding:4px;border-radius:14px;background:#f3f1ec;margin-bottom:16px}
+#handoff .modes button{flex:1;text-align:center;padding:11px 0;font-weight:600;font-size:14px}
+#handoff [aria-pressed=true]{background:white;border-radius:10px;box-shadow:0 1px 5px #0001;color:#395f39}
+#handoff .optional{font-size:13px;color:#60665e;margin:0 0 10px}
+#handoff .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#handoff input,#handoff textarea{font:inherit;font-size:16px;min-width:0;width:100%;padding:14px 12px;border-radius:12px;border:1px solid #dfded7;color:inherit;background:white}
+#handoff .full{grid-column:span 2}
+#handoff textarea{height:84px;resize:vertical;margin-top:10px}
+#handoff .save{background:#487648;color:white;padding:15px;text-align:center;border-radius:13px;margin-top:18px;font-size:16px;font-weight:700;width:100%}
+@media(max-width:720px){
+ #home-location{padding:10px 12px;gap:10px;font-size:15px;min-height:45px}
+ #home-location svg{width:39px}
+ #home-location span{flex:1}
+ #home-location small{display:none}
+ #home-location.chosen{display:grid;grid-template-columns:39px 1fr auto;row-gap:3px}
+ #home-location.chosen small{display:block;grid-column:2/3;margin:0;font-size:12px}
+ #home-location.chosen i{grid-column:3;grid-row:1}
+ #handoff{margin:auto 0 0;padding:20px 16px calc(24px + env(safe-area-inset-bottom));border-radius:22px 22px 0 0}
+ #address-modal{height:min(640px,95dvh)}
+ #address-modal .address-map-col{height:32dvh;min-height:110px}
+}
+
+/* Адрес и условия выбранной зоны */
+#home-location b,#cart-location b{font-size:13px;font-weight:650;color:var(--accent-dark);display:none}
+#home-location.chosen b,#cart-location.chosen b{display:block}
+#cart-location.chosen{margin-bottom:0;border-radius:14px 14px 0 0;padding-bottom:5px}
+#cart-location.chosen i,#home-location.chosen i{display:none}
+#cart-terms{background:#f6f8f3;padding:0 12px 12px;border-radius:0 0 14px 14px;font-size:13px;line-height:1.45;color:#36543a;margin-bottom:12px}
+#home-location.chosen span{flex:1}
+#home-location.chosen small{max-width:60%}
+#home-location.chosen b{grid-column:3;grid-row:1}
+#check-address{max-width:100%;text-align:left}
+#address-summary{white-space:normal;text-align:left}
+#address-modal #addr-save{width:100%}
+#address-modal .picker-body:has(#zone-info:not([hidden])) #addr-hint,#address-modal .picker-body:has(#zone-warning:not([hidden])) #addr-hint{display:none}
+#handoff .detail{line-height:1.4}
+@media(max-width:720px){
+ #home-location.chosen small{max-width:100%;grid-column:2/4}
+ #home-location:not(.chosen){height:46px}
+ #address-modal .picker-body{padding-top:6px;padding-bottom:6px}
+}
+
+#confirm-house:not([hidden]){display:block;width:100%;font:inherit;font-weight:650;font-size:15px;line-height:1.35;padding:12px;border:1px solid #487648;border-radius:12px;color:#305931;background:#f6faf3;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+#address-modal .picker-body:has(#confirm-house:not([hidden])) #addr-hint{display:block;color:#714300;font-size:13px}
+#address-modal .picker-body:has(#confirm-house:not([hidden])) #zone-info{font-size:13px}
