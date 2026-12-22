@@ -1647,7 +1647,7 @@ body:has(#handoff[open]){overflow:hidden}
 .set-label{position:absolute;left:10px;top:10px;background:var(--terra);color:white;border-radius:20px;padding:5px 10px;font-size:13px;font-weight:650;line-height:1.2}
 .card-action .view-btn{background:var(--accent);min-height:44px}
 .card-action .view-btn:hover{background:var(--accent-dark)}
-.card-action .view-btn .old-price{color:white;font-size:14px;font-weight:600;text-decoration-thickness:1.5px;margin:0}
+.card-action .view-btn .old-price{color:white;font-size:14px;font-weight:600;text-decoration-thickness:1px;margin:0}
 .qty-stepper,.choice-stepper,.cart-quantity,.variant-option.selected{background:var(--selected);color:var(--selected-text)}
 .qty-stepper button,.qty-stepper span,.choice-stepper button,.choice-stepper span,.cart-quantity button{color:var(--selected-text)}
 .qty-stepper{border-radius:12px;padding:0;min-height:44px}
@@ -1877,3 +1877,20 @@ body #dbchat-btn{background:white;color:var(--accent-dark);border:1px solid #e8e
  #address-modal .picker-body{flex:1;overflow:auto}
  #address-modal .address-map-col{flex:1;min-height:0}
 }
+
+/* Логотипы загружаются только при показе способов оплаты. */
+#pay-options label{align-items:center;text-align:center;padding:7px 3px 9px;height:81px}
+#pay-options label svg{margin-top:8px}
+.pay-mark{display:grid;place-items:center;overflow:hidden;border-radius:7px;width:62px;height:37px;background:white}
+.pay-mark img{display:block;width:100%;height:auto}
+.pay-mark.sbp{background:#1b1534}
+.pay-mark.sberpay{position:relative;background:transparent}
+.pay-mark.sberpay img{width:108px;max-width:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+.product-thumb[data-photo-style]{background:#f5f4f1}
+.old-price,.card-action .view-btn .old-price{ text-decoration-thickness:1px }
+@media(prefers-reduced-motion:no-preference){
+ .cart-drawer,.cart-drawer.open,.mobile-menu-drawer,.mobile-menu-drawer.open,.cart-overlay,
+ .picker-modal,.picker-modal.open,body.cart-open .picker-modal.open,#address-modal,#info-modal{transition-duration:.16s}
+}
+@media(min-width:900px){body{transition:none}}
+@media(prefers-reduced-motion:reduce){.cart-drawer,.cart-overlay,.picker-modal,.mobile-menu-drawer{transition:none!important}}
