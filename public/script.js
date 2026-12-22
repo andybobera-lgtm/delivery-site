@@ -178,7 +178,9 @@ function descriptionBlock(p) {
 
 async function loadProducts() {
   const res = await fetch('/api/products');
-  products = (await res.json()).filter(p => !p.stop).sort((a,b) => sectionRank(a) - sectionRank(b));
+  const featured=['set-meat-2','combo-chudu-two','set-assorti-4','combo-chudu-big','set-meat-6'];
+  const rank=p=>{const i=featured.indexOf(p.id);return i<0?featured.length:i};
+  products = (await res.json()).filter(p => !p.stop).sort((a,b) => sectionRank(a) - sectionRank(b) || rank(a) - rank(b));
   renderCategoryNav();
   renderMenu();
   restoreCart();
@@ -835,6 +837,7 @@ async function loadDeliveryConfig() {
     giftFrom = config.giftFrom;
     giftProductId = config.giftProductId;
     zones = config.zones;
+    restoreBuilding();
     if (!window.ONLY_CATEGORY && document.getElementById('gift-wrap')) {
       document.getElementById('gift-price').textContent = money(giftFrom);
       document.getElementById('gift-wrap').hidden = false;
@@ -972,14 +975,7 @@ const checkAddress = document.getElementById('check-address');
 checkAddress?.addEventListener('click', openAddressModal);
 
 function renderTotals() {
-  if (checkAddress) {
-    checkAddress.disabled = !zones.length;
-    const zone = deliveryZone || zones[0];
-    const hint = document.getElementById('delivery-hint');
-    hint.textContent = !zone ? deliveryStatus : deliveryZone
-      ? `${zone.label} · Заказ от ${money(zone.minimum)} · Доставка ${feeFor(zone,cartTotal()) ? money(zone.fee) : 'бесплатно'}`
-      : `Доставка от ${money(zone.fee)} · Заказ от ${money(zone.minimum)}`;
-  }
+  refreshLocation();
   const sub = cartTotal();
   const fee = deliveryCost();
   const subEl = document.getElementById('cart-sub');
@@ -1456,6 +1452,230 @@ let addressMarkerRef = null;
 
 // Яндекс Карты подгружаются только когда человек открыл окно адреса:
 // до этого браузер ничего не отправляет в Яндекс (политика конфиденциальности это и обещает).
+const byId = id => document.getElementById(id);
+const streetInput = byId('addr-street');
+const pinIcon = '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#487648" stroke-width="2"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>';
+const modes = {
+  flat: ['Квартира', ['Квартира', 'Подъезд', 'Этаж', 'Домофон']],
+  office: ['Офис', ['Компания или БЦ', 'Офис', 'Этаж', 'Вход или проходная']],
+  outside: ['У входа', []]
+};
+let building = '', details = null, afterAddress = false;
+const sheet = document.createElement('dialog');
+sheet.id = 'handoff';
+sheet.setAttribute('aria-labelledby','handoff-title');
+sheet.innerHTML = `
+  <form>
+    <button class="dismiss" type="button" aria-label="Закрыть">×</button>
+    <h2 id="handoff-title">Детали доставки</h2>
+    <button type="button" class="place">${pinIcon}<span></span><small>Изменить</small></button>
+    <div class="detail"></div>
+    <div class="modes">${Object.entries(modes).map(([key,[label]])=>`<button type="button" data-mode="${key}">${label}</button>`).join('')}</div>
+    <p class="optional"></p>
+    <div class="fields"></div>
+    <textarea maxlength="300" aria-label="Комментарий курьеру" placeholder="Комментарий курьеру"></textarea>
+    <button type="submit" class="save">Сохранить</button>
+  </form>`;
+document.body.append(sheet);
+const courierNote = sheet.querySelector('textarea');
+let mode, drafts;
+function chooseMode(key) {
+  if (mode) drafts[mode] = {values:Array.from(sheet.querySelectorAll('input'),i=>i.value), note:courierNote.value};
+  mode = key;
+  sheet.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===key)));
+  sheet.querySelector('.optional').textContent = key==='outside' ? 'Курьер позвонит по прибытии' : 'Заполните, если нужно';
+  sheet.querySelector('.fields').replaceChildren(...modes[key][1].map((label,i)=>{
+    const input = document.createElement('input');
+    input.placeholder = label;
+    input.setAttribute('aria-label',label);
+    input.maxLength = key==='office' && (i===0 || i===3) ? 48 : 12;
+    if(input.maxLength===48) input.className='full';
+    input.value = drafts[key]?.values[i] || '';
+    return input;
+  }));
+  if(key==='flat'){
+    const flat = sheet.querySelector('input');
+    const hint = sheet.querySelector('.optional');
+    const explain = () => {
+      hint.textContent = flat.value.trim() ? 'Заполните, если нужно' :
+        'Если встречаете курьера у входа, выберите «У входа».';
+    };
+    flat.addEventListener('input',explain);
+    explain();
+  }
+  courierNote.placeholder = key==='outside' ? 'Где вас ждать?' :
+    key==='office' ? 'Например, позвоните у шлагбаума, я выйду' : 'Комментарий курьеру';
+  courierNote.value = drafts[key]?.note || '';
+}
+function openDetails(){
+  if(!building) return openAddressModal(true);
+  sheet.querySelector('.place span').textContent=building;
+  sheet.querySelector('.detail').textContent=zoneSummary(deliveryZone);
+  drafts=details ? {[details.key]:details} : {};
+  mode=null;
+  chooseMode(details?.key || 'flat');
+  sheet.showModal();
+}
+sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>chooseMode(b.dataset.mode));
+sheet.querySelector('.dismiss').onclick=()=>sheet.close();
+sheet.querySelector('.place').onclick=()=>{sheet.close();openAddressModal(true)};
+sheet.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  const values=Array.from(sheet.querySelectorAll('input'),i=>i.value.trim());
+  const next={key:mode,values,note:courierNote.value.trim()};
+  const address=formatHandoff(building,next);
+  if(address.length>300){sheet.querySelector('.optional').textContent='Сократите адрес на '+(address.length-300)+' симв.';return}
+  details=next;
+  byId('address').value=address;
+  rememberBuilding();
+  sheet.close();
+  renderTotals();
+};
+function formatHandoff(street, choice){
+  const {key,values}=choice;
+  const labels=key==='office'?['','офис ','этаж ','вход ']:['кв. ','подъезд ','этаж ','домофон '];
+  const parts=values.map((v,i)=>v ? labels[i]+v : '').filter(Boolean);
+  const title=key==='outside'?'Встречу у входа, позвоните по прибытии':modes[key][0];
+  return [street,title,...parts].join(', ');
+}
+function rememberBuilding(){
+  if(!deliveryGeo)return;
+  const coords=[deliveryGeo.lat,deliveryGeo.lon];
+  try {sessionStorage.setItem('deliveryBuilding',JSON.stringify({street:building,coords,details}))} catch {}
+}
+streetInput.placeholder='Улица и дом';
+streetInput.maxLength=150;
+streetInput.setAttribute('aria-label','Улица и дом');
+byId('addr-flat').closest('.address-grid').remove();
+byId('addr-comment').remove();
+streetInput.nextElementSibling.textContent='Проверим, доставляем ли мы к вам и сколько это стоит.';
+byId('addr-save').textContent='Сохранить адрес';
+byId('promo-open').hidden=true;
+const cartAddress=document.createElement('button');
+cartAddress.type='button';
+cartAddress.id='cart-location';
+cartAddress.innerHTML=pinIcon+'<span></span><b>Изменить</b><i></i>';
+const cartTerms=document.createElement('div');
+cartTerms.id='cart-terms';
+byId('delivery-bar').before(cartAddress,cartTerms);
+cartAddress.onclick=openDetails;
+function zoneSummary(zone){
+  const cost=feeFor(zone,cartTotal());
+  return 'Заказ от '+money(zone.minimum)+' · Доставка '+(cost?money(cost):'бесплатно')+
+    ' · Бесплатно от '+money(zone.freeFrom);
+}
+function refreshLocation(){
+  const home=byId('home-location');
+  const label=building || 'Куда привезти?';
+  const summary=deliveryZone ? zoneSummary(deliveryZone) : '';
+  for(const button of [home,cartAddress]){
+    if(!button) continue;
+    button.disabled=!zones.length;
+    button.querySelector('span').textContent=label;
+    button.classList.toggle('chosen',!!building);
+  }
+  cartTerms.hidden=!building;
+  cartTerms.textContent=summary;
+  if(home)home.querySelector('small').textContent=summary || 'До 3 км от кухни у м. Нагорная';
+  if(checkAddress){
+    checkAddress.disabled=!zones.length;
+    checkAddress.textContent=building ? building+' · Изменить' : 'Проверить адрес';
+    const hint=byId('delivery-hint');
+    hint.textContent=summary || (zones.length ? 'Доставка от '+money(zones[0].fee)+' · Заказ от '+money(zones[0].minimum) : deliveryStatus);
+  }
+  byId('address-summary').textContent=details ? byId('address').value : building ? 'Квартира, офис или у входа' : 'Указать адрес доставки';
+}
+function selectBuilding(street,coords){
+  const zone=zoneOf(coords);
+  if(!zone) return;
+  if(building!==street || deliveryGeo?.lat!==coords[0] || deliveryGeo?.lon!==coords[1]){
+    details=null;
+    byId('address').value=formatHandoff(street,{key:'flat',values:[]});
+  }
+  building=street;
+  deliveryGeo={lat:coords[0],lon:coords[1]};
+  deliveryZone=zone;
+  rememberBuilding();
+}
+function restoreBuilding(){
+  try{
+    const saved=JSON.parse(sessionStorage.getItem('deliveryBuilding')||'{}');
+    const {street,coords,details:choice}=saved;
+    if(typeof street!=='string'|| !street.trim() || street.length>150 || !Array.isArray(coords) ||
+      coords.length!==2 || !coords.every(Number.isFinite) || Math.abs(coords[0])>90 || Math.abs(coords[1])>180 ||
+      !zoneOf(coords))return;
+    selectBuilding(street,coords);
+    if(!choice || !Object.hasOwn(modes,choice.key) || !Array.isArray(choice.values) ||
+      choice.values.length!==modes[choice.key][1].length || !choice.values.every(v=>typeof v==='string' && v.length<=48) ||
+      typeof choice.note!=='string' || choice.note.length>300)return;
+    const full=formatHandoff(street,choice);
+    if(full.length>300)return;
+    details=choice;
+    byId('address').value=full;
+    rememberBuilding();
+  }catch{}
+}
+const mapState=document.createElement('div');
+mapState.id='map-state';
+mapState.setAttribute('role','status');
+byId('delivery-map').before(mapState);
+let mapTimer;
+function mapSlow(){
+  if(addressMarkerRef) return;
+  mapState.innerHTML='<span>Карта загружается дольше обычного</span><button type="button">Повторить</button><a href="tel:+79670359843">Позвонить</a>';
+  mapState.querySelector('button').onclick=()=>{
+    if(ymapsLoading && typeof ymaps==='undefined'){
+      pendingScript?.remove();
+      ymapsLoading=false;
+    }
+    waitForMap();
+  };
+}
+function waitForMap(){
+  clearTimeout(mapTimer);
+  if(addressMarkerRef){restorePin();return}
+  mapState.textContent='Загружаем карту…';
+  mapTimer=setTimeout(mapSlow,8000);
+  initDeliveryMap();
+}
+function restorePin(){
+  clearTimeout(mapTimer);
+  mapState.hidden=true;
+  if(!byId('address-modal').classList.contains('open'))return;
+  if(streetInput.value!==building){
+    clearTimeout(streetTimer);
+    moveMapToTypedAddress();
+    return;
+  }
+  const point=deliveryGeo?[deliveryGeo.lat,deliveryGeo.lon]:KITCHEN_COORDS;
+  addressMarkerRef.geometry.setCoordinates(point);
+  deliveryMap.setCenter(point,deliveryGeo?16:12);
+  markerPicked=!!deliveryGeo;
+  if(markerPicked)showZone(deliveryZone);
+}
+const confirmHouse=document.createElement('button');
+confirmHouse.id='confirm-house';
+confirmHouse.type='button';
+confirmHouse.hidden=true;
+byId('zone-info').before(confirmHouse);
+function houseNumbers(value){
+  return (value.toLowerCase().replace(/(\d)\s*(строение|стр\.?|с)\s*(?=\d)/g,'$1с')
+    .replace(/(\d)\s*(корпус|корп\.?|к)\s*(?=\d)/g,'$1к')
+    .match(/\d+[а-яa-z]?/g)||[]).join('-');
+}
+function cancelLookup(){
+  confirmHouse.hidden=true;
+  confirmHouse.onclick=null;
+  clearTimeout(streetTimer);
+  ++streetSeq;
+  markerPicked=false;
+  byId('addr-save').disabled=true;
+  byId('zone-info').hidden=true;
+  byId('zone-warning').hidden=true;
+  streetHint('');
+}
+
+let pendingScript;
 let ymapsLoading = false;
 function loadYandexMaps(done) {
   if (typeof ymaps !== 'undefined') { done(); return; }
@@ -1463,8 +1683,14 @@ function loadYandexMaps(done) {
   ymapsLoading = true;
   const s = document.createElement('script');
   s.src = 'https://api-maps.yandex.ru/2.1/?apikey=' + GEOCODER_API_KEY + '&lang=ru_RU';
-  s.onload = () => { ymapsLoading = false; done(); };
-  s.onerror = () => { ymapsLoading = false; };
+  pendingScript=s;
+  s.onload = () => {
+    if(pendingScript!==s)return;
+    ymapsLoading=false;
+    if(typeof ymaps==='undefined')mapSlow();
+    else done();
+  };
+  s.onerror = () => { if(pendingScript!==s)return; ymapsLoading = false; mapSlow(); };
   document.head.appendChild(s);
 }
 
@@ -1472,6 +1698,7 @@ function initDeliveryMap() {
   if (deliveryMap) return;
   if (typeof ymaps === 'undefined') { loadYandexMaps(initDeliveryMap); return; }
   ymaps.ready(() => {
+    if(deliveryMap || !byId('address-modal').classList.contains('open'))return;
     deliveryMap = new ymaps.Map('delivery-map', {
       center: KITCHEN_COORDS,
       zoom: 12,
@@ -1505,6 +1732,7 @@ function initDeliveryMap() {
     });
     deliveryMap.geoObjects.add(addressMark);
     addressMarkerRef = addressMark;
+    restorePin();
 
     // Определяем адрес по точке напрямую через HTTP Геокодер (со своим отдельным ключом) —
     // это надёжнее встроенной ymaps.geocode(), которая требует специфичный тип ключа.
@@ -1515,13 +1743,17 @@ function initDeliveryMap() {
         .then((data) => {
           const member = data?.response?.GeoObjectCollection?.featureMember?.[0];
           if (!member) throw new Error('empty result: ' + JSON.stringify(data));
-          return member.GeoObject.name;
+          const geo=member.GeoObject;
+          if(geo.metaDataProperty?.GeocoderMetaData?.kind && geo.metaDataProperty.GeocoderMetaData.kind!=='house')throw Error('house required');
+          return geo.name;
         });
     }
 
     function updateAddressFromCoords(coords) {
-      clearTimeout(streetTimer);
-      const seq = ++streetSeq;
+      cancelLookup();
+      streetInput.value='';
+      streetHint('Уточняем адрес…');
+      const seq = streetSeq;
       const [lat, lon] = coords; // Яндекс.Карты отдают координаты как [широта, долгота]
       const geocodeParam = `${lon},${lat}`;
       const urlOld = `https://geocode-maps.yandex.ru/1.x/?apikey=${GEOCODER_API_KEY}&geocode=${geocodeParam}&format=json&results=1`;
@@ -1530,29 +1762,27 @@ function initDeliveryMap() {
       tryGeocode(urlOld)
         .catch(() => tryGeocode(urlNew))
         .then((address) => {
-          if (address && seq === streetSeq) document.getElementById('addr-street').value = address;
+          if(seq!==streetSeq)return;
+          if(!address)throw Error('empty');
+          streetInput.value=address;
+          markerPicked=true;
+          streetHint('Проверьте улицу и номер дома.', 'ok');
+          showZone(zoneOf(coords));
         })
-        .catch((err) => {
-          console.error('Не удалось определить адрес по точке на карте (оба варианта запроса не сработали):', err);
+        .catch(()=>{
+          if(seq===streetSeq)streetHint('Не удалось определить дом. Введите улицу и номер дома.', 'bad');
         });
     }
 
-    // Проверяем, попадает ли точка в зону доставки, и блокируем сохранение, если нет
-    function checkDeliveryZone(coords) {
-      markerPicked = true;
-      showZone(zoneOf(coords));
-    }
-
+    addressMark.events.add('dragstart',cancelLookup);
     addressMark.events.add('dragend', () => {
       const coords = addressMark.geometry.getCoordinates();
       updateAddressFromCoords(coords);
-      checkDeliveryZone(coords);
     });
     deliveryMap.events.add('click', (e) => {
       const coords = e.get('coords');
       addressMark.geometry.setCoordinates(coords);
       updateAddressFromCoords(coords);
-      checkDeliveryZone(coords);
     });
 
     // Клик по кнопке геопозиции — переставляем метку на найденное место
@@ -1560,7 +1790,6 @@ function initDeliveryMap() {
       const coords = e.get('position');
       addressMark.geometry.setCoordinates(coords);
       updateAddressFromCoords(coords);
-      checkDeliveryZone(coords);
       deliveryMap.setCenter(coords, 15);
     });
   });
@@ -1570,29 +1799,33 @@ function initDeliveryMap() {
 function showZone(zone) {
   const warning = document.getElementById('zone-warning');
   const info = document.getElementById('zone-info');
-  warning.textContent = 'Дальше 3 км от кухни доставки нет. Выберите другой адрес.';
+  warning.textContent = 'Пока сюда не доставляем. Работаем в радиусе 3 км от кухни у м. Нагорная.';
   warning.hidden = !!zone;
   document.getElementById('addr-save').disabled = !zone;
   info.hidden = !zone;
   if (zone) {
-    const sub = cartTotal();
-    const fee = feeFor(zone, sub);
-    info.style.color = zone.color;
-    info.textContent = `${zone.label}. Заказ от ${money(zone.minimum)}. Доставка ${fee ? money(fee) : 'бесплатная'}. Бесплатно от ${money(zone.freeFrom)}.`;
+    info.textContent='Доставляем · '+zoneSummary(zone);
   }
 }
 
-function openAddressModal() {
+function openAddressModal(next) {
   if (!zones.length) return;
   document.getElementById('address-overlay').classList.add('open');
   document.getElementById('address-modal').classList.add('open');
-  initDeliveryMap();
+  afterAddress=next===true;
+  cancelLookup();
+  streetInput.value=building;
+  waitForMap();
   // Карта иногда рисуется криво, если контейнер был скрыт в момент инициализации —
   // на всякий случай пересчитываем размер после появления окна
   setTimeout(() => { if (deliveryMap) deliveryMap.container.fitToViewport(); }, 250);
   updateScrollLock();
 }
 function closeAddressModal() {
+  cancelLookup();
+  streetInput.value=building;
+  refreshLocation();
+  clearTimeout(mapTimer);
   document.getElementById('address-overlay').classList.remove('open');
   document.getElementById('address-modal').classList.remove('open');
   updateScrollLock();
@@ -1601,6 +1834,7 @@ function closeAddressModal() {
 let streetTimer = null;
 let streetSeq = 0;
 function streetHint(text, kind) {
+  streetInput.parentElement.querySelector('.product-meta:not(#addr-hint):not(#zone-info)').hidden=!!text;
   let h = document.getElementById('addr-hint');
   if (!h) {
     h = document.createElement('div');
@@ -1615,7 +1849,7 @@ function streetHint(text, kind) {
 }
 // Ищем адрес только по Москве и ближайшим окрестностям лавки
 function geocodeUrls(text) {
-  const q = encodeURIComponent('Москва, ' + text);
+  const q = encodeURIComponent(/^Москва[ ,]/i.test(text) ? text : 'Москва, ' + text);
   const tail = `geocode=${q}&format=json&results=1&lang=ru_RU&ll=${KITCHEN_COORDS[1]},${KITCHEN_COORDS[0]}&spn=0.5,0.35&rspn=1`;
   return [
     `https://geocode-maps.yandex.ru/1.x/?apikey=${GEOCODER_API_KEY}&${tail}`,
@@ -1631,18 +1865,15 @@ async function forwardGeocode(text) {
       if (!m) { if (data?.response) return null; throw new Error('bad response'); }
       const [lon, lat] = String(m.GeoObject.Point.pos).split(' ').map(Number);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error('bad point');
-      return { coords: [lat, lon], precision: m.GeoObject.metaDataProperty?.GeocoderMetaData?.precision || '' };
+      return { address:m.GeoObject.name, coords: [lat, lon], precision: m.GeoObject.metaDataProperty?.GeocoderMetaData?.precision || '' };
     } catch (e) { lastErr = e; }
   }
   throw lastErr || new Error('geocode failed');
 }
-async function moveMapToTypedAddress(tries = 0) {
+async function moveMapToTypedAddress() {
   const text = document.getElementById('addr-street').value.trim();
-  if (text.length < 5) { streetHint(''); return; }
-  if (!addressMarkerRef || !deliveryMap) { // карта ещё загружается — попробуем чуть позже
-    if (tries < 8) streetTimer = setTimeout(() => moveMapToTypedAddress(tries + 1), 800);
-    return;
-  }
+  if (text.length < 3) { streetHint(''); return; }
+  if(!addressMarkerRef || !deliveryMap) return;
   const seq = ++streetSeq;
   streetHint('Ищем адрес на карте…');
   try {
@@ -1651,10 +1882,26 @@ async function moveMapToTypedAddress(tries = 0) {
     if (!r) { streetHint('Не нашли такой адрес. Отметьте точку на карте вручную.', 'bad'); return; }
     addressMarkerRef.geometry.setCoordinates(r.coords);
     deliveryMap.setCenter(r.coords, 17, { duration: 500 });
-    if (['exact', 'number', 'near'].includes(r.precision)) {
-      markerPicked = true;
-      showZone(zoneOf(r.coords));
-      streetHint('Метка поставлена на ваш адрес. Проверьте её на карте — при необходимости передвиньте.', 'ok');
+    if (['exact','number'].includes(r.precision)) {
+      const zone=zoneOf(r.coords);
+      const accept=()=>{
+        if(seq!==streetSeq)return;
+        if(r.address && r.address.length<=150)streetInput.value=r.address;
+        markerPicked=true;
+        confirmHouse.hidden=true;
+        showZone(zone);
+        streetHint('Проверьте дом на карте.', 'ok');
+      };
+      if(zone && r.address && (houseNumbers(text)!==houseNumbers(r.address) || r.precision==='number')){
+        streetHint('Карта предложила другой вариант. Подтвердите дом или уточните адрес.', 'bad');
+        confirmHouse.textContent='Выбрать: '+r.address;
+        confirmHouse.hidden=false;
+        confirmHouse.onclick=accept;
+        byId('zone-info').hidden=false;
+        byId('zone-info').textContent=zoneSummary(zone);
+        return;
+      }
+      accept();
     } else {
       streetHint('Нашли улицу, но не точный дом. Добавьте номер дома или поставьте метку на карте.', 'bad');
     }
@@ -1662,87 +1909,23 @@ async function moveMapToTypedAddress(tries = 0) {
     if (seq === streetSeq) streetHint('Не удалось найти адрес. Отметьте точку на карте вручную.', 'bad');
   }
 }
-document.getElementById('addr-street').addEventListener('input', () => {
-  clearTimeout(streetTimer);
-  streetSeq++;
-  markerPicked = false;
-  document.getElementById('addr-save').disabled = true;
-  document.getElementById('zone-info').hidden = true;
-  document.getElementById('zone-warning').hidden = true;
-  streetHint('');
-  streetTimer = setTimeout(() => moveMapToTypedAddress(0), 800);
+streetInput.addEventListener('input',()=>{
+  cancelLookup();
+  streetTimer=setTimeout(moveMapToTypedAddress,550);
 });
-
-document.getElementById('open-address-btn').addEventListener('click', openAddressModal);
+byId('open-address-btn').addEventListener('click',openDetails);
 document.getElementById('address-close').addEventListener('click', closeAddressModal);
 document.getElementById('address-overlay').addEventListener('click', closeAddressModal);
 
 document.getElementById('addr-save').addEventListener('click', () => {
-  const streetEl = document.getElementById('addr-street');
-  const flatEl = document.getElementById('addr-flat');
-  const entranceEl = document.getElementById('addr-entrance');
-  const intercomEl = document.getElementById('addr-intercom');
-  const floorEl = document.getElementById('addr-floor');
-
-  const street = streetEl.value.trim();
-  const flat = flatEl.value.trim();
-  const entrance = entranceEl.value.trim();
-  const intercom = intercomEl.value.trim();
-  const floor = floorEl.value.trim();
-
-  // Все поля адреса обязательны, кроме комментария курьеру
-  const requiredFields = [streetEl, flatEl, entranceEl, intercomEl, floorEl];
-  let firstEmpty = null;
-  requiredFields.forEach((el) => {
-    const empty = !el.value.trim();
-    el.classList.toggle('input-missing', empty);
-    if (empty && !firstEmpty) firstEmpty = el;
-  });
-  if (firstEmpty) {
-    firstEmpty.focus();
-    return;
-  }
-
-  // Точка на карте обязательна: по ней сервер определяет зону и стоимость доставки.
-  // Зону проверяем заново по текущему положению метки — не полагаемся на то, что выставлено раньше.
-  const warn = document.getElementById('zone-warning');
-  if (!addressMarkerRef || typeof ymaps === 'undefined') {
-    warn.textContent = 'Карта не загрузилась. Обновите страницу и отметьте адрес на карте';
-    warn.hidden = false;
-    return;
-  }
-  if (!markerPicked) {
-    warn.textContent = 'Отметьте адрес на карте: нажмите на карту или перетащите метку';
-    warn.hidden = false;
-    return;
-  }
-  const pickedCoords = roundCoords(addressMarkerRef.geometry.getCoordinates());
-  const pickedZone = zoneOf(pickedCoords);
-  if (!pickedZone) {
-    showZone(null);
-    return;
-  }
-  deliveryGeo = { lat: pickedCoords[0], lon: pickedCoords[1] };
-  deliveryZone = pickedZone;
-  warn.hidden = true;
-
-  const parts = [street];
-  if (flat) parts.push('кв. ' + flat);
-  if (entrance) parts.push('подъезд ' + entrance);
-  if (intercom) parts.push('домофон ' + intercom);
-  if (floor) parts.push('этаж ' + floor);
-  const fullAddress = parts.join(', ');
-
-  document.getElementById('address').value = fullAddress;
-  document.getElementById('address-summary').textContent = fullAddress;
+  const street=streetInput.value.trim();
+  if(!street || street.length>150 || !markerPicked || !addressMarkerRef)return;
+  const point=roundCoords(addressMarkerRef.geometry.getCoordinates());
+  if(!zoneOf(point)){showZone(null);return}
+  selectBuilding(street,point);
   closeAddressModal();
   renderCartWidgets();
-});
-
-// Убираем подсветку "не заполнено" как только пользователь начал вводить значение
-['addr-street', 'addr-flat', 'addr-entrance', 'addr-intercom', 'addr-floor'].forEach((id) => {
-  const el = document.getElementById(id);
-  if (el) el.addEventListener('input', () => el.classList.remove('input-missing'));
+  if(afterAddress)openDetails();
 });
 
 /* ================= ОФОРМЛЕНИЕ ЗАКАЗА ================= */
@@ -1750,6 +1933,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   e.preventDefault();
   const errorEl = document.getElementById('form-error');
   errorEl.textContent = '';
+  if(byId('address-modal').classList.contains('open') || sheet.open) return;
   if (!kitchenHours().open) {
     checkWorkingHours();
     return;
@@ -1766,8 +1950,8 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     return;
   }
 
-  if (!document.getElementById('address').value.trim() || !deliveryGeo) {
-    errorEl.textContent = 'Укажите адрес доставки, отметив точку на карте';
+  if (!document.getElementById('address').value.trim() || !deliveryGeo || !deliveryZone || zoneOf([deliveryGeo.lat,deliveryGeo.lon])!==deliveryZone) {
+    openAddressModal(true);
     return;
   }
 
@@ -1779,16 +1963,20 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     return payload;
   });
 
-  const courierComment = document.getElementById('addr-comment').value.trim();
+  const courierComment = details?.note || '';
   const orderComment = document.getElementById('comment').value.trim();
 
   const customer = {
     name: document.getElementById('name').value.trim(),
     phone: document.getElementById('phone').value.trim(),
     address: document.getElementById('address').value.trim(),
-    comment: [orderComment, courierComment ? 'Курьеру: ' + courierComment : ''].filter(Boolean).join(' / '),
+    comment: [orderComment!==courierComment ? orderComment : '', courierComment ? 'Курьеру: ' + courierComment : ''].filter(Boolean).join(' / '),
   };
 
+  if(customer.comment.length>600){
+    errorEl.textContent='Сократите комментарии до 600 символов.';
+    return;
+  }
   if (e.currentTarget.dataset.sending) return;
   const form = e.currentTarget;
   const button = document.getElementById('checkout-submit');
@@ -1873,6 +2061,14 @@ deliveryBanner.innerHTML = `
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l6 6-6 6"/></svg>
   </button>`;
 deliveryBanner.querySelector('button').addEventListener('click', openDeliveryInfo);
+if(!checkAddress){
+  const home=document.createElement('button');
+  home.type='button';
+  home.id='home-location';
+  home.innerHTML=pinIcon+'<span>Куда привезти?</span><small></small><b>Изменить</b><i></i>';
+  home.onclick=()=>openAddressModal();
+  deliveryBanner.append(home);
+}
 function checkWorkingHours() {
   const now = Date.now() + clockOffset;
   const banner = deliveryBanner;
