@@ -174,9 +174,11 @@ function descriptionBlock(p) {
   return `<div class="picker-description">${safeText(description)}</div>`;
 }
 
+let lastMenuFetch=0;
 async function loadProducts() {
   const res = await fetch('/api/products');
-  products=sortProducts(await res.json());
+  if(!res.ok)throw Error('menu');
+  products=sortProducts(await res.json());lastMenuFetch=Date.now();
   renderCategoryNav();
   renderMenu();
   restoreCart();
@@ -326,7 +328,18 @@ function slug(text) {
   return text.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '-');
 }
 
+const menuCards=new Map();
+const photoObserver=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(!isIntersecting)continue;
+    target.style.cssText=target.dataset.photoStyle;
+    delete target.dataset.photoStyle;
+    photoObserver.unobserve(target);
+  }
+},{rootMargin:'480px 0px'});
 function renderMenu() {
+  photoObserver?.disconnect();
+  menuCards.clear();
   const container = document.getElementById('menu-sections');
   container.innerHTML = '';
   // страница категории (/menu/...): показываем только одну категорию, заголовок уже есть сверху страницы
@@ -367,7 +380,11 @@ function renderProductCard(p) {
   const thumb = document.createElement('div');
   thumb.className = 'product-thumb';
   const thumbData = thumbStyleAndText(p);
-  thumb.style.cssText = thumbData.style;
+  if(p.image&&photoObserver&&menuCards.size>=4){
+    thumb.dataset.photoStyle=thumbData.style;
+    photoObserver.observe(thumb);
+  }else thumb.style.cssText=thumbData.style;
+  menuCards.set(p.id,{product:p,card});
   thumb.textContent = thumbData.text;
   const labels = {'set-meat-2':'На двоих','set-assorti-4':'На компанию','set-meat-6':'На компанию'};
   if(p.id==='combo-chudu-two' && p.oldPrice>p.price) labels[p.id]='−'+money(p.oldPrice-p.price);
@@ -544,7 +561,6 @@ function closePicker() {
   document.getElementById('picker-modal').classList.remove('open');
   document.getElementById('picker-modal').dataset.pid = '';
   updateScrollLock();
-  refreshAllCards();
 }
 document.getElementById('picker-overlay').addEventListener('click', closePicker);
 
@@ -821,11 +837,20 @@ function openComboPicker(product) {
   render();
 }
 
-function refreshAllCards() {
-  document.querySelectorAll('.product-card').forEach((card) => {
-    const product = products.find((p) => p.id === card.dataset.id);
-    if (product) renderCardAction(card, product);
-  });
+// Обновляются только позиции, у которых сменилось количество, цена или состав.
+let previousLines=new Map();
+function refreshChangedCards(){
+  const next=new Map();
+  for(const [key,line] of Object.entries(cart)){
+    const id=line.productId;
+    next.set(id,(next.get(id)||'')+JSON.stringify([key,line.qty,line.price,line.comboSelections]));
+  }
+  for(const id of new Set([...next.keys(),...previousLines.keys()])){
+    if(next.get(id)===previousLines.get(id))continue;
+    const item=menuCards.get(id);
+    if(item)renderCardAction(item.card,item.product);
+  }
+  previousLines=next;
 }
 
 /* ================= ИТОГИ КОРЗИНЫ ================= */
@@ -848,7 +873,7 @@ async function loadDeliveryConfig() {
     const response = await fetch('/api/config', { cache: 'no-store' });
     if (!response.ok) throw new Error('config unavailable');
     const config = await response.json();
-    syncKitchenClock(config.serverTime);
+    syncKitchenClock(config.serverTime,config.openUntil);
     if (!config.zones?.length || !Array.isArray(config.kitchen) || !config.giftFrom) {
       throw new Error('config incomplete');
     }
@@ -981,7 +1006,7 @@ function renderTotals() {
   document.getElementById('cart-total').textContent = (deliveryZone || sub === 0 ? '' : 'от ') + money(sub + fee);
   const btn = document.getElementById('checkout-submit');
   if (btn) {
-
+    if(byId('checkout-form').dataset.sending)return;
     if (!zones.length) {
       btn.disabled = true;
       btn.textContent = deliveryStatus;
@@ -1017,10 +1042,12 @@ function renderCartWidgets() {
     document.getElementById('cart-fab-total').textContent = cartTotal() + ' ₽';
   }
 
-  renderCartLines();
-  renderUpsell();
+  if(document.body.classList.contains('cart-open')){
+    renderCartLines();
+    renderUpsell();
+  }
   renderTotals();
-  refreshAllCards();
+  refreshChangedCards();
   saveCart();
 }
 
@@ -1362,7 +1389,9 @@ function openCart() {
   byId('cart-drawer').inert=false;
   byId('cart-drawer').setAttribute('aria-hidden','false');
   loadMethods();
-  refreshProducts();
+  refreshKitchen();
+  if(Date.now()-lastMenuFetch>30000)refreshProducts();
+  renderCartLines();
   renderUpsell();
   byId('cart-close').focus({preventScroll:true});
   checkWorkingHours();
@@ -1487,10 +1516,17 @@ paymentBox.innerHTML='<legend>Способ оплаты</legend><div></div><smal
 const payLabels={sbp:'СБП',bank_card:'Картой',sberbank:'SberPay',auto:'Другой'};
 let paymentChoice='auto',payLoading=false,loadedAt=0;
 const payIcons={
- sbp:'<path fill="#612c96" d="M3 2v20l8-10Z"/><path fill="#0c91bd" d="m3 2 10 5-2 5Z"/><path fill="#ea5d25" d="m11 12 2-5 9 5Z"/><path fill="#65a934" d="m3 22 8-10h11Z"/>',
+ sbp:'',
  bank_card:'<rect x="1" y="4" width="22" height="16" rx="3" fill="#435e52"/><path stroke="white" stroke-width="2" d="M1 9h22M5 16h5"/>',
- sberbank:'<circle cx="12" cy="12" r="11" fill="#149844"/><path stroke="white" stroke-width="2" fill="none" d="m5 10 6 5 10-9"/>',
+ sberbank:'',
  auto:'<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>'};
+function methodIcon(code){
+  if(code==='sbp'||code==='sberbank'){
+    const file=code==='sbp'?'sbp':'sberpay';
+    return '<span class="pay-mark '+file+'"><img alt="" width="68" height="38" src="/'+file+'.jpg"></span>';
+  }
+  return '<svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">'+payIcons[code]+'</svg>';
+}
 async function loadMethods(){
   if(payLoading||Date.now()-loadedAt<300000)return;
   payLoading=true;
@@ -1505,7 +1541,7 @@ async function loadMethods(){
     loadedAt=Date.now();
     paymentBox.querySelector('small').hidden=true;
     paymentBox.querySelector('div').innerHTML=[...codes,'auto'].map(code=>
-      '<label><input type="radio" name="pay-type" value="'+code+'" '+(code===paymentChoice?'checked':'')+'><svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">'+payIcons[code]+'</svg>'+payLabels[code]+'</label>').join('');
+      '<label><input type="radio" name="pay-type" value="'+code+'" '+(code===paymentChoice?'checked':'')+'>'+methodIcon(code)+payLabels[code]+'</label>').join('');
     renderTotals();
   }catch{}finally{payLoading=false}
 }
@@ -1967,6 +2003,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   const button = document.getElementById('checkout-submit');
   form.dataset.sending = '1';
   button.disabled = true;
+  button.textContent='Готовим оплату…';
   function unlock() {
     delete form.dataset.sending;
     renderTotals();
@@ -1980,7 +2017,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     });
     const data = await res.json();
 
-    syncKitchenClock(data.serverTime);
+    syncKitchenClock(data.serverTime,data.openUntil);
     if (data.code === 'KITCHEN_CLOSED' || !kitchenHours().open) {
       unlock();
       checkWorkingHours();
@@ -2020,13 +2057,37 @@ const kitchenClock = new Intl.DateTimeFormat('ru-RU', {
 });
 let clockOffset = 0;
 let hoursTimer;
-function syncKitchenClock(serverTime) {
-  if (!Number.isFinite(serverTime)) return;
-  clockOffset = serverTime - Date.now();
+let openUntil=0,checkingKitchen=false,lastHoursCheck=0,clockRevision=0;
+function syncKitchenClock(serverTime,until){
+  if(!Number.isFinite(serverTime))return;
+  clockRevision++;
+  clockOffset=serverTime-Date.now();
+  if(Number.isFinite(until))openUntil=until;
+  lastHoursCheck=Date.now();
   checkWorkingHours();
 }
+async function refreshKitchen(){
+  if(checkingKitchen||document.hidden||Date.now()-lastHoursCheck<5000)return;
+  checkingKitchen=true;
+  const revision=clockRevision;
+  try{
+    const res=await fetch('/api/kitchen',{cache:'no-store',signal:AbortSignal.timeout(7000)});
+    if(!res.ok)return;
+    const state=await res.json();
+    if(revision===clockRevision)syncKitchenClock(state.serverTime,state.openUntil);
+  }catch{}finally{checkingKitchen=false}
+}
+setInterval(()=>{if(!kitchenHours().open||openUntil>Date.now()+clockOffset||document.body.classList.contains('cart-open'))refreshKitchen()},30000);
+document.addEventListener('visibilitychange',refreshKitchen);
 function kitchenHours(now = Date.now() + clockOffset) {
   const hour = Number(kitchenClock.format(now));
+  if(now<openUntil){
+    const end=new Date(openUntil).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'});
+    const untilClose=(22-hour)*3600000-(now%3600000);
+    if(hour<10&&openUntil-now>=(10-hour)*3600000-(now%3600000)||hour>=10&&hour<22&&openUntil-now<=untilClose)
+      return {open:true,text:'Принимаем заказы до 22:00'};
+    return {open:true,text:'Принимаем заказы до '+end};
+  }
   if (hour < 10) return { open:false, text:'Откроемся сегодня в 10:00' };
   if (hour >= 22) return { open:false, text:'Откроемся завтра в 10:00' };
   return { open:true, text:'Принимаем заказы до 22:00' };
@@ -2084,7 +2145,7 @@ async function refreshProducts(){
   try{
     const res=await fetch('/api/products',{cache:'no-store'});
     if(!res.ok)return;
-    const updated=sortProducts(await res.json());
+    const updated=sortProducts(await res.json());lastMenuFetch=Date.now();
     if(JSON.stringify(updated)===JSON.stringify(products)||byId('checkout-form').dataset.sending)return;
     const notices=[];
     for(const [key,line] of Object.entries(cart)){
@@ -2130,7 +2191,7 @@ function checkWorkingHours() {
   banner.hidden = false;
   renderTotals();
   clearTimeout(hoursTimer);
-  hoursTimer = setTimeout(checkWorkingHours, 60000 - (now % 60000));
+  hoursTimer = setTimeout(checkWorkingHours, Math.min(60000 - (now % 60000),openUntil>now?openUntil-now:60000));
 }
 checkWorkingHours();
 window.addEventListener('pageshow', checkWorkingHours);
@@ -2198,7 +2259,26 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLegal
 })();
 
 loadDeliveryConfig();
-loadProducts();
+async function startCatalog(){
+  try{await loadProducts()}
+  catch{
+    const target=byId('menu-sections');
+    const retry=document.createElement('button');
+    retry.type='button';retry.className='checkout-btn';
+    retry.textContent='Не загрузилось меню. Повторить';
+    retry.onclick=()=>{
+      retry.disabled=true;retry.textContent='Загружаем меню…';
+      if(!zones.length)loadDeliveryConfig();
+      startCatalog();
+    };
+    target.replaceChildren(retry);
+  }
+}
+startCatalog();
+window.addEventListener('online',()=>{
+  if(!zones.length)loadDeliveryConfig();
+  if(!products.length && byId('menu-sections').querySelector('button.checkout-btn:enabled'))startCatalog();
+});
 
 /* ================= ОТКЛИК, ВЫСОТА ШАПКИ, СВАЙП ШТОРКИ ================= */
 
