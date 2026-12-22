@@ -142,7 +142,7 @@ function restoreCart() {
   cartRestored = true;
   renderCutlery();
   renderCartWidgets();
-  cartArmed = true;
+
 }
 ['name', 'phone'].forEach((id) => document.getElementById(id).addEventListener('input', saveCustomer));
 
@@ -163,7 +163,7 @@ function cardName(p) {
   return short[p.id] || p.name.replace('Чуду тонкое с ', 'Чуду с ');
 }
 function itemSize(p) {
-  return [p.category === 'Неаполитанская пицца' ? '30 см' : '', p.weight].filter(Boolean).join(' · ');
+  return [p.category === 'Неаполитанская пицца' ? '30 см' : '', p.weight?.replace(/(\d)\.(\d)/g,'$1,$2')].filter(Boolean).join(' · ');
 }
 function safeText(value) {
   const span = document.createElement('span');
@@ -178,9 +178,7 @@ function descriptionBlock(p) {
 
 async function loadProducts() {
   const res = await fetch('/api/products');
-  const featured=['set-meat-2','combo-chudu-two','set-assorti-4','combo-chudu-big','set-meat-6'];
-  const rank=p=>{const i=featured.indexOf(p.id);return i<0?featured.length:i};
-  products = (await res.json()).filter(p => !p.stop).sort((a,b) => sectionRank(a) - sectionRank(b) || rank(a) - rank(b));
+  products=sortProducts(await res.json());
   renderCategoryNav();
   renderMenu();
   restoreCart();
@@ -198,37 +196,55 @@ function openDishFromLink() {
   if (p) openDetailFor(p);
 }
 
-function renderCategoryNav() {
-  const categories = [...new Set(products.map((p) => p.category || 'Меню'))];
 
-  const nav = document.getElementById('category-nav');
-  nav.innerHTML = '';
-  categories.forEach((cat, index) => {
-    const a = document.createElement('a');
-    a.className = 'category-chip' + (index === 0 ? ' active' : '');
-    a.href = '#cat-' + slug(cat);
-    a.textContent = cat === 'Шашлык' ? 'Шашлык и люля' : sections[cat] || cat;
-    // не меняем адрес страницы: ссылка всегда одна
-    a.addEventListener('click', (e) => { e.preventDefault(); goToCategory(a.getAttribute('href')); });
-    nav.appendChild(a);
-  });
-
-  const mobileList = document.getElementById('mobile-menu-list');
-  mobileList.innerHTML = '';
-  categories.forEach((cat) => {
-    const a = document.createElement('a');
-    a.href = '#cat-' + slug(cat);
-    a.textContent = cat === 'Шашлык' ? 'Шашлык и люля' : sections[cat] || cat;
-    a.addEventListener('click', (e) => {
-      e.preventDefault();
-      closeMobileMenu();
-      goToCategory(a.getAttribute('href'));
-    });
-    mobileList.appendChild(a);
-  });
-
-  setupCategoryScrollSpy();
+function renderCategoryNav(){
+  const categories=[...new Set(products.map(p=>p.category||'Меню'))];
+  const nav=byId('category-nav'), list=byId('mobile-menu-list'), more=byId('mobile-menu-btn');
+  nav.replaceChildren();list.replaceChildren();
+  more.textContent='•••';
+  more.setAttribute('aria-label','Все разделы меню');
+  more.setAttribute('aria-controls','mobile-menu-drawer');
+  more.setAttribute('aria-expanded','false');
+  nav.after(more);
+  const links=[...document.querySelectorAll('.footer-menu a[href*="/menu/"],.cat-more nav a[href*="/menu/"]')];
+  const urls=['akcii-i-nabory','shashlyk','hinkal','chudu','pizza','kurze','uzbekskie-blyuda','vypechka','supy','salaty','deserty','sousy','napitki'];
+  const only=window.ONLY_CATEGORY;
+  if(only && !categories.includes(only)) categories.push(only);
+  for(const cat of (only ? [null,...categories] : categories)){
+    const label=cat===null?'Всё меню':cat==='Шашлык'?'Шашлык и люля':sections[cat]||cat;
+    const hash=cat?'#cat-'+slug(cat):'';
+    const match=links.find(a=>a.textContent.trim()===(sections[cat]||cat));
+    const url=cat===null?'/':cat===only?location.pathname:match?.pathname || (urls[sectionOrder.indexOf(cat)]?'/menu/'+urls[sectionOrder.indexOf(cat)]:'/'+hash);
+    for(const parent of [nav,list]){
+      const a=document.createElement('a');
+      a.textContent=label;
+      a.setAttribute('href',only?url:hash);
+      if(parent===nav)a.className='category-chip';
+      if(cat===only || (!only && cat===categories[0])){a.classList.add('active');a.setAttribute('aria-current','true')}
+      a.addEventListener('click',e=>{
+        if(e.ctrlKey||e.metaKey||e.shiftKey)return;
+        if(parent===list)closeMobileMenu();
+        if(!only||cat===only){e.preventDefault();goToCategory(hash)}
+      });
+      parent.append(a);
+    }
+  }
+  const chat=document.createElement('button');
+  chat.className='menu-chat';chat.textContent='Чат с оператором';chat.type='button';
+  chat.onclick=()=>{closeMobileMenu();byId('dbchat-btn')?.click()};
+  list.prepend(chat);
+  lastActiveCat=null;
+  if(!only)setupCategoryScrollSpy();
+  requestAnimationFrame(()=>keepCategoryVisible(false));
 }
+function keepCategoryVisible(smooth){
+  const nav=byId('category-nav'), a=nav.querySelector('.active');
+  if(!a)return;
+  const c=a.getBoundingClientRect(), n=nav.getBoundingClientRect();
+  if(c.left<n.left-1 || c.right>n.right+1)
+    nav.scrollBy({left:c.left-n.left-(n.width-c.width)/2,behavior:smooth?'smooth':'instant'});
+}
+window.addEventListener('resize',()=>keepCategoryVisible(false));
 
 // Прокрутка к разделу меню без изменения адреса страницы
 function goToCategory(hash) {
@@ -250,16 +266,13 @@ let lastActiveCat = null;
 function setActiveCategoryChip(catSlug) {
   if (catSlug === lastActiveCat) return;
   lastActiveCat = catSlug;
+  requestAnimationFrame(()=>keepCategoryVisible(true));
   const nav = document.getElementById('category-nav');
   document.querySelectorAll('.category-chip').forEach((chip) => {
-    const isActive = chip.getAttribute('href') === '#cat-' + catSlug;
-    chip.classList.toggle('active', isActive);
-    if (isActive && nav) {
-      // прокручиваем только саму полосу категорий (не всю страницу), чтобы активная была по центру
-      const c = chip.getBoundingClientRect();
-      const n = nav.getBoundingClientRect();
-      nav.scrollBy({ left: c.left - n.left - (n.width - c.width) / 2, behavior: 'smooth' });
-    }
+    const isActive=chip.getAttribute('href')==='#cat-'+catSlug;
+    chip.classList.toggle('active',isActive);
+    if(isActive)chip.setAttribute('aria-current','true');else chip.removeAttribute('aria-current');
+
   });
 }
 
@@ -292,11 +305,17 @@ function setupCategoryScrollSpy() {
 }
 
 function openMobileMenu() {
+  byId('mobile-menu-btn').setAttribute('aria-expanded','true');
+  byId('mobile-menu-drawer').inert=false;
+  requestAnimationFrame(()=>byId('mobile-menu-close').focus({preventScroll:true}));
   document.getElementById('mobile-menu-drawer').classList.add('open');
   document.getElementById('mobile-menu-overlay').classList.add('open');
   updateScrollLock();
 }
 function closeMobileMenu() {
+  byId('mobile-menu-btn').setAttribute('aria-expanded','false');
+  byId('mobile-menu-drawer').inert=true;
+  byId('mobile-menu-btn').focus({preventScroll:true});
   document.getElementById('mobile-menu-drawer').classList.remove('open');
   document.getElementById('mobile-menu-overlay').classList.remove('open');
   updateScrollLock();
@@ -352,7 +371,7 @@ function renderProductCard(p) {
   const thumbData = thumbStyleAndText(p);
   thumb.style.cssText = thumbData.style;
   thumb.textContent = thumbData.text;
-  const labels = {'set-meat-2':'На двоих','set-assorti-4':'На компанию'};
+  const labels = {'set-meat-2':'На двоих','set-assorti-4':'На компанию','set-meat-6':'На компанию'};
   if(p.id==='combo-chudu-two' && p.oldPrice>p.price) labels[p.id]='−'+money(p.oldPrice-p.price);
   if(labels[p.id]){
     const tag=document.createElement('span');
@@ -373,6 +392,11 @@ function renderProductCard(p) {
 
   // При изменении количества кнопка заменяется в DOM до всплытия клика.
   body.querySelector('.card-action').addEventListener('click', e => e.stopPropagation());
+  const short={'set-meat-2':'Шашлык, два люля, овощи и соус','set-assorti-4':'Два шашлыка, три люля и две плескавицы','set-meat-6':'Три шашлыка, пять люля и две плескавицы'};
+  if(short[p.id]){
+    const summary=document.createElement('p');
+    summary.className='set-summary';summary.textContent=short[p.id];body.querySelector('h3').after(summary);
+  }
   card.appendChild(thumb);
   card.appendChild(body);
 
@@ -871,96 +895,81 @@ function deliveryCost() {
   return feeFor(deliveryZone, sub);
 }
 
-/* Круглый индикатор: кольцо заполняется по мере набора суммы */
-function ringSvg(pct, done) {
-  const C = 2 * Math.PI * 17;
-  const p = Math.max(0, Math.min(100, pct));
-  return `<svg class="db-ring" viewBox="0 0 40 40" aria-hidden="true">
-    <circle cx="20" cy="20" r="17" fill="none" stroke="#ebe8e1" stroke-width="4"></circle>
-    <circle cx="20" cy="20" r="17" fill="none" stroke="${done ? '#2e9e4f' : '#f15a24'}" stroke-width="4" stroke-linecap="round"
-      stroke-dasharray="${(C * p / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 20 20)"></circle>
-  </svg>`;
+
+// Передаём только тип события и фиксированные обозначения, без данных формы.
+function trackAction(event,kind='yes'){
+  try{
+    if(localStorage.getItem('cookie_consent_v2')!=='1'||typeof window.ym!=='function')return false;
+    window.ym(114152765,'params',{delivery_menu:{[event]:kind}});
+    return true;
+  }catch{return false}
 }
 
-function renderDeliveryBar() {
-  const box = document.getElementById('delivery-bar');
-  if (!box) return;
-  const sub = cartTotal();
-  box.hidden = !sub;
-  if (!sub) { box.innerHTML = ''; return; }
-  if (!zones.length) { box.textContent = deliveryStatus; return; }
-  const minimum = deliveryZone?.minimum ?? zones[0].minimum;
-  const met=deliveryZone ? sub>=minimum : zones.every(z=>sub>=z.minimum);
-  const free=deliveryZone && deliveryCost()===0;
-  let chip=null;
-  if(sub<minimum){
-    chip={kind:'minimum',target:minimum,icon:'⚡',text:deliveryZone?'до заказа от '+money(minimum):'до минимального заказа от '+money(minimum)};
-  } else if(deliveryZone && !free){
-    chip={kind:'shipping',target:deliveryZone.freeFrom,icon:'🛵',text:'до бесплатной доставки'};
-  } else if(sub>=giftFrom-500 && sub<giftFrom){
-    chip={kind:'present',target:giftFrom,icon:'🎁',text:'до чуду в подарок'};
-  }
-  const feeText=deliveryZone ? (free?'бесплатно':money(deliveryCost())) : 'по адресу';
-  const giftNote=sub>=giftFrom-1000 && sub<giftFrom-500;
-  box.innerHTML=`
-    ${met?'<div class="minimum-ok">✓ Минимум набран'+(deliveryZone?'':' во всех зонах')+'</div>':''}
-    ${chip?`<div class="db-chips">
-      <button type="button" class="db-chip ${chip.kind}" data-info="1">
-        <span class="db-ring-wrap">${ringSvg(100*sub/chip.target,false)}<span class="db-ring-ico">${chip.icon}</span></span>
-        <span class="db-chip-text"><b>Ещё ${money(chip.target-sub)}</b><span>${chip.text}</span></span>
-      </button></div>`:''}
-    ${giftNote?'<p class="gift-note">Чуду в подарок при заказе от '+money(giftFrom)+'</p>':''}
-    <button type="button" class="db-line${free && !chip && sub<giftFrom?' free':''}" data-info="1">Доставка ${feeText}<span>Условия доставки ›</span></button>
-  `;
-  box.querySelectorAll('[data-info]').forEach((b) => b.addEventListener('click', openDeliveryInfo));
-}
-
-const deliveryDuration = '40–60 минут';
-function deliveryEstimate() {
-  return `<div class="delivery-estimate" style="display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 14px;border-radius:14px;background:var(--delivery-bg);color:var(--ink);text-align:left;line-height:1.35">
-    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-dark)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
-    <div><strong style="font-size:16px">Доставка за ${deliveryDuration}</strong>
-    <div style="font-size:13px;color:#60645d">Примерное время с учётом готовки</div></div>
-  </div>`;
-}
-
-/* Окно «Условия доставки» */
-function openDeliveryInfo() {
-  const sub = cartTotal();
-  const addr = document.getElementById('address').value.trim();
-  const rows = zones.map(zone => `
-    <div class="info-row${deliveryZone === zone ? ' now' : ''}">
-      <span><b style="color:${zone.color}">${zone.label}</b><br>Заказ от ${money(zone.minimum)}<br>Бесплатно от ${money(zone.freeFrom)}</span>
-      <b>${money(zone.fee)}</b>
-    </div>`);
-  rows.push(`<div class="info-row"><span>🎁 Чуду в подарок и бесплатная доставка</span><b>от ${money(giftFrom)}</b></div>`);
-  const head = deliveryZone && sub < deliveryZone.minimum
-    ? `<p>До минимального заказа ещё ${money(deliveryZone.minimum - sub)}</p>` : '';
-  const modal = document.getElementById('info-modal');
-  modal.innerHTML = `
-    <button class="cart-close info-close" id="info-close" aria-label="Закрыть">✕</button>
-    ${head}
-    <h3 class="info-addr">${addr ? addr.replace(/[<>&]/g, '') : 'Условия доставки'}</h3>
-    ${addr ? '' : '<div class="info-note">Точная цена зависит от адреса — выберите его на карте при оформлении.</div>'}
-    ${deliveryEstimate()}
-    <div class="info-rows">${rows.join('')}</div>
-    <button type="button" class="info-ok" id="info-ok">Понятно</button>
-  `;
-  document.getElementById('info-overlay').classList.add('open');
+const deliveryDuration='40–60 минут';
+let returnButton=null;
+function beginDialog(id,button){
+  returnButton=button||document.activeElement;
+  const modal=byId(id+'-modal');
+  modal.setAttribute('role','dialog');
+  modal.setAttribute('aria-modal','true');
+  modal.setAttribute('aria-label',id==='address'?'Адрес доставки':'Условия доставки');
+  byId(id+'-overlay').classList.add('open');
   modal.classList.add('open');
-  document.getElementById('info-close').addEventListener('click', closeDeliveryInfo);
-  document.getElementById('info-ok').addEventListener('click', closeDeliveryInfo);
+  modal.scrollTop=0;
   updateScrollLock();
+  byId(id==='address'?'addr-street':'info-close').focus({preventScroll:true});
 }
-function closeDeliveryInfo() {
-  document.getElementById('info-overlay').classList.remove('open');
-  document.getElementById('info-modal').classList.remove('open');
+function finishDialog(id){
+  const modal=byId(id+'-modal');
+  if(!modal.classList.contains('open'))return;
+  modal.classList.remove('open');
+  byId(id+'-overlay').classList.remove('open');
   updateScrollLock();
+  returnButton?.focus({preventScroll:true});
+  returnButton=null;
 }
-document.getElementById('info-overlay').addEventListener('click', closeDeliveryInfo);
-
-const checkAddress = document.getElementById('check-address');
-checkAddress?.addEventListener('click', openAddressModal);
+function openDeliveryInfo(e){
+  const modal=byId('info-modal');
+  const rows=zones.map(z=>`<div class="info-row${z===deliveryZone?' now':''}"><span><b>${safeText(z.label)}</b><br>Заказ от ${money(z.minimum)}<br>Бесплатно от ${money(z.freeFrom)}</span><b>${money(z.fee)}</b></div>`).join('');
+  modal.innerHTML=`<button type="button" class="cart-close info-close" id="info-close" aria-label="Закрыть">×</button>
+    <h3 class="info-addr">Условия доставки</h3>
+    <p class="zone-intro">${deliveryDuration} · ${kitchenHours().text}</p>
+    ${deliveryZone?`<section class="local-terms"><b>${safeText(building)}</b><p>${zoneSummary(deliveryZone)}</p></section>
+      <button type="button" id="all-zones" aria-expanded="false" aria-controls="zone-list">Все зоны</button>`:''}
+    <div id="zone-list" class="info-rows" ${deliveryZone?'hidden':''}>${rows||safeText(deliveryStatus)}</div>
+    ${giftFrom?`<p class="zone-gift">Чуду в подарок от ${money(giftFrom)}</p>`:''}
+    <button type="button" class="info-ok" id="info-ok">${deliveryZone?'Понятно':'Указать адрес доставки'}</button>`;
+  byId('info-close').onclick=closeDeliveryInfo;
+  if(deliveryZone)byId('all-zones').onclick=()=>{
+    const list=byId('zone-list');list.hidden=!list.hidden;
+    byId('all-zones').setAttribute('aria-expanded',String(!list.hidden));
+    byId('all-zones').textContent=list.hidden?'Все зоны':'Скрыть зоны';
+  };
+  byId('info-ok').onclick=()=>{
+    const origin=returnButton;
+    closeDeliveryInfo();
+    if(!deliveryZone)openAddressModal({currentTarget:origin});
+  };
+  beginDialog('info',e?.currentTarget);
+}
+function closeDeliveryInfo(){finishDialog('info')}
+document.getElementById('info-overlay').addEventListener('click',closeDeliveryInfo);
+document.addEventListener('keydown',e=>{
+  const modal=document.querySelector('#address-modal.open,#info-modal.open');
+  if(!modal)return;
+  if(e.key==='Escape'){
+    e.stopImmediatePropagation();e.preventDefault();
+    modal.id==='info-modal'?closeDeliveryInfo():closeAddressModal();
+  }
+  if(e.key==='Tab'){
+    const nodes=[...modal.querySelectorAll('button:not(:disabled),input,a[href],[tabindex="0"]')].filter(n=>n.getClientRects().length);
+    if(!nodes.length)return;
+    const a=nodes[0], b=nodes.at(-1);
+    if(!modal.contains(document.activeElement)||document.activeElement===(e.shiftKey?a:b)){
+      e.preventDefault();(e.shiftKey?b:a).focus();
+    }
+  }
+},true);
 
 function renderTotals() {
   refreshLocation();
@@ -974,7 +983,7 @@ function renderTotals() {
   document.getElementById('cart-total').textContent = (deliveryZone || sub === 0 ? '' : 'от ') + money(sub + fee);
   const btn = document.getElementById('checkout-submit');
   if (btn) {
-    document.getElementById('open-address-btn').disabled = !zones.length;
+
     if (!zones.length) {
       btn.disabled = true;
       btn.textContent = deliveryStatus;
@@ -989,26 +998,19 @@ function renderTotals() {
     }
     if(!deliveryZone && sub>0){
       btn.disabled=!!byId('checkout-form').dataset.sending;
-      btn.textContent='Указать адрес доставки';
+      btn.textContent='Продолжить';
       return;
     }
     const belowMin = sub < minimum;
-    btn.disabled = belowMin || !!document.getElementById('checkout-form').dataset.sending;
-    btn.textContent = belowMin
-      ? (sub === 0 ? 'Корзина пуста' : `Добавьте ещё на ${money(minimum - sub)}`)
-      : 'Оформить и оплатить';
+    btn.disabled=!sub||!!byId('checkout-form').dataset.sending;
+    btn.textContent=!sub?'Корзина пуста':belowMin?(picksAvailable?'Подобрать на '+money(minimum-sub):'Открыть меню'):'Перейти к оплате';
+
   }
 }
 
-let lastCartCount = 0;
-let cartArmed = false; // включается после загрузки сохранённой корзины, чтобы она не открывалась сама при входе на сайт
 function renderCartWidgets() {
-  const fab = document.getElementById('cart-fab');
-  const count = cartCount();
-  // Компьютер: добавили блюдо — корзина сама выезжает справа
-  const grew = cartArmed && count > lastCartCount;
-  lastCartCount = count;
-
+  const fab=byId('cart-fab'),count=cartCount();
+  document.body.classList.toggle('has-items',count>0);
   if (count === 0) {
     fab.hidden = true;
   } else {
@@ -1018,12 +1020,10 @@ function renderCartWidgets() {
   }
 
   renderCartLines();
-  renderDeliveryBar();
-  renderTotals();
   renderUpsell();
+  renderTotals();
   refreshAllCards();
   saveCart();
-  if (grew && window.matchMedia('(min-width: 900px)').matches && !document.getElementById('cart-drawer').classList.contains('open')) openCart();
 }
 
 function renderCartLines() {
@@ -1059,7 +1059,7 @@ function renderCartLines() {
     cart = {};
     renderCartWidgets();
   };
-  container.insertAdjacentHTML('beforeend', deliveryEstimate());
+
   container.appendChild(header);
 
   for (const groupKeys of groups.values()) {
@@ -1140,18 +1140,15 @@ function renderCartLines() {
 
 // Группы дополнений указаны в порядке предпочтения. Цены и наличие — из текущего меню.
 const pairings = {
-  grill: ['adjika','garlic','vegetables','drink','sauce','grilled','greens'],
-  lula: ['adjika','garlic','mors','salad','drink'],
-  hinkal: ['mors','kompot','lemonade','greens','dessert'],
-  chudu: ['mors','kompot','lemonade','salad','dessert'],
-  bread: ['lemonade','mors','kompot','vegetables','greek','dessert','salad'],
-  pizza: ['cola','lemonade','garlic','dessert','salad','drink'],
-  plov: ['vegetables','kompot','mors','pahlava'],
+  grill:['salad','drink','sauce','grilled'],lula:['drink','sauce','salad'],
+  hinkal:['drink','dessert'],chudu:['drink','dessert'],
+  bread:['drink','vegetables','salad','pahlava','dessert'],
+  pizza:['drink','garlic','dessert'],plov:['vegetables','drink','pahlava'],
   manty: ['cream','adjika','drink','salad'],
   kurze: ['cream','drink','salad','dessert'],
   lagman: ['drink','vegetables','dessert'],
   soup: ['greens','drink','salad'],
-  meatSet: ['drink','salad','sauce'],
+  meatSet: ['drink','salad'],
   chuduSet: ['drink','dessert'],
   salad: ['hot','drink'],
   dessert: ['drink','dessert'],
@@ -1168,141 +1165,76 @@ function mealKind(p) {
     'Супы':'soup','Шашлык':'grill','Хинкал':'hinkal','Чуду':'chudu',
     'Салаты':'salad','Десерты':'dessert','Напитки':'drink','Соусы':'sauce'})[p.category] || 'other';
 }
-function recommendations(sub, zone) {
-  const count = p => totalQtyForProduct(p.id);
-  const ordered = products.filter(p => count(p));
-  const mains = ordered.filter(p => !['salad','drink','dessert','sauce'].includes(mealKind(p)));
-  const kinds = new Set((mains.length ? mains : ordered).map(mealKind));
-  const portions = {'set-meat-6':6,'set-assorti-4':4,'set-meat-2':2,'combo-chudu-two':2,'combo-chudu-big':4};
-  const guests = Math.max(1,(mains.length ? mains : ordered.filter(p=>['salad','dessert'].includes(mealKind(p))))
-    .reduce((n,p) => n + count(p)*(portions[p.id] || 1),0));
-  const already = type => ordered.filter(p=>mealKind(p)===type).reduce((n,p)=>n+count(p),0);
-  const drinks = already('drink'), sweets = already('dessert'), salads = already('salad');
-  const pref = [...kinds].filter(k=>pairings[k]).map(k => pairings[k]);
-  if (!pref.length) pref.push(pairings.other);
-  const minimum = zone?.minimum ?? zones[0]?.minimum;
-  const toFree = zone ? zone.freeFrom - sub : 0;
-  let gap = 0, save = 0, heading = 'К вашему заказу', target = '';
-  if (sub < minimum) {
-    target = 'min'; gap = minimum - sub;
-    heading = `Ещё ${money(gap)} до минимума${zone ? '' : ' в зоне до 1 км'}`;
-  } else if (giftFrom > sub && giftFrom - sub <= 500) {
-    target = 'gift'; gap = giftFrom - sub;
-    heading = `Ещё ${money(gap)} до чуду в подарок`;
-  } else if (toFree > 0 && toFree <= 500) {
-    target = 'free'; gap = toFree; save = zone.fee;
-    heading = `Ещё ${money(gap)} до бесплатной доставки`;
-  }
-  const quick = {
+
+function recommendations(sub,zone){
+  const count=p=>totalQtyForProduct(p.id);
+  const ordered=products.filter(p=>count(p));
+  const mains=ordered.filter(p=>!['salad','drink','sauce','dessert'].includes(mealKind(p)));
+  const meals=mains.length?mains:ordered;
+  const portions={'set-meat-2':2,'set-assorti-4':4,'set-meat-6':6,'combo-chudu-big':4,'combo-chudu-two':2};
+  const guests=meals.reduce((sum,p)=>sum+count(p)*(portions[p.id]||1),0);
+  const kinds=new Set(meals.map(mealKind));
+  const already=type=>ordered.filter(p=>mealKind(p)===type).reduce((n,p)=>n+count(p),0);
+  const pref=meals.map(p=>pairings[mealKind(p)]||pairings.other);
+  const target=!zone?'address':sub<zone.minimum?'min':
+    sub<zone.freeFrom && zone.freeFrom-sub<=500?'free':
+    sub<giftFrom && giftFrom-sub<=500?'gift':'pair';
+  const gap=target==='min'?zone.minimum-sub:target==='free'?zone.freeFrom-sub:target==='gift'?giftFrom-sub:0;
+  if(!zone)return {target,gap,selected:[]};
+  const quick={'napitok-mors':'mors','napitok-kompot':'kompot','napitok-cola':'cola',
     'sous-adjika':'adjika','sous-slivochny-chesnok':'garlic','sous-smetana':'cream',
-    'napitok-mors':'mors','napitok-kompot':'kompot','napitok-cola':'cola',
-    'salat-ovoshnoy':'vegetables','salat-grechesky':'greek','veggie-grill':'grilled',
-    'chudu-zelen':'greens','pahlava':'pahlava'
-  };
-  const options = [];
-  for (const p of products) {
-    if (p.stop || (p.type && p.type !== 'simple') || !Number.isFinite(p.price) || p.price <= 0) continue;
-    if (count(p) || (p.id === giftProductId && sub >= giftFrom)) continue;
-    const type = mealKind(p);
-    if (type === 'drink' && drinks >= guests && target !== 'gift') continue;
-    if (type === 'dessert' && sweets && guests < 4) continue;
-    if (type === 'salad' && salads >= guests) continue;
-    if (type === 'sauce' && already('sauce') >= guests) continue;
-    if (type === 'chudu' && (kinds.has('pizza') || kinds.has('bread'))) continue;
-    if (p.id==='veggie-grill' && ordered.some(x=>x.id==='koreika-lamb')) continue;
-    const tag = quick[p.id] || (p.id.startsWith('napitok-') && /натахтари|лимонад/i.test(p.name) ? 'lemonade' : '');
-    const keys = [tag,type];
-    if (/^(plov-|shashlyk-|lyulya-|manty-)/.test(p.id) && !kinds.has('dessert')) keys.push('hot');
-    if (target === 'gift' && gap <= 200 && type === 'drink') keys.push('bonus');
-    const ranks = pref.map(list=>list.findIndex(x=>keys.includes(x))).filter(n=>n>=0);
-    if (!ranks.length && !keys.includes('bonus')) continue;
-    let rank = Math.min(8,...ranks);
-    if (type==='drink' && drinks>=guests) rank+=6;
-    if (type==='dessert' && sweets) rank+=7;
-    if (p.id==='tort-kapriz') rank-=0.5;
-    if (type==='grill' && kinds.has('salad') && p.id!=='shashlyk-chicken') rank+=2;
-    if (kinds.has('pizza') && drinks>=guests && !sweets && type==='dessert') rank=p.id==='tort-kapriz' ? -1 : 0;
+    'salat-ovoshnoy':'vegetables','salat-grechesky':'greek','salat-baklazhany':'aubergine',
+    'veggie-grill':'grilled','pahlava':'pahlava'};
+  const options=[];
+  for(const p of products){
+    if(p.stop||count(p)||(p.type && p.type!=='simple')||!(p.price>0)||!Number.isFinite(p.price)||p.id===giftProductId)continue;
+    const type=mealKind(p),tag=quick[p.id]||'';
+    const rank=Math.min(...pref.map(list=>list.findIndex(x=>x===tag||x===type)).filter(i=>i>=0));
+    if(!Number.isFinite(rank))continue;
+    if(type==='sauce' && mains.some(x=>/соус|аджик/i.test(x.description||'')||mealKind(x)==='meatSet'))continue;
+    if(tag==='grilled' && mains.some(x=>x.id==='koreika-lamb'))continue;
+    if(already(type)>=guests)continue;
     options.push({p,type,tag,rank});
   }
-  const candidates = [];
-  const groupDrink = (kinds.has('chuduSet') || kinds.has('meatSet')) && guests-drinks>=2;
-  function consider(parts) {
-    const total = parts.reduce((sum,o)=>sum+o.p.price,0);
-    if (total < gap) return;
-    const nDrink = parts.filter(o=>o.type==='drink').length;
-    if (parts.length > 1 && parts.some(o=>o.type==='sauce' || o.type==='grill')) return;
-    if (nDrink && nDrink < 2 && groupDrink && !gap) return;
-    if (nDrink > 2 && guests < 3) return;
-    if (parts.length>1 && new Set(parts.filter(o=>o.type!=='drink').map(o=>o.type)).size !== parts.length-nDrink) return;
-    if (nDrink===2 && parts.length===2 && parts[0].p===parts[1].p && parts[0].tag!=='lemonade' && options.filter(o=>o.type==='drink').length>1) return;
-    if (nDrink===3 && parts.some(o=>o.tag!==parts[0].tag)) return;
-    const signature = parts.map(o=>o.type).sort().join('+');
-    const ids = parts.map(o=>o.p.id);
-    let score = parts.reduce((n,o)=>n+o.rank*9,0);
-    if (gap) score += total-gap + (parts.length-1)*22;
-    if (nDrink===2 && ids.includes('napitok-mors') && ids.includes('napitok-kompot')) score-=40;
-    if (nDrink===2 && parts.length===2 && parts.every(o=>o.tag==='lemonade') && parts[0].p!==parts[1].p) return;
-    if (nDrink===2 && parts.some(o=>o.tag==='lemonade') && parts[0].tag!==parts[1].tag) score+=18;
-    if (parts.length===1 && parts[0].tag==='mors') score-=2;
-    if (signature==='dessert+salad' && ids.includes('pahlava') && ids.includes('salat-ovoshnoy')) score-=35;
-    if (signature==='drink+salad' && ids.includes('salat-baklazhany') && ids.includes('napitok-mors')) score-=30;
-    candidates.push({parts,total,signature,score});
-  }
-  for (let i=0;i<options.length;i++) {
-    const a=options[i];
-    consider([a]);
-    if ((!gap && !groupDrink) || (gap && a.p.price>=gap)) continue;
-    for (let k=i;k<options.length;k++) {
-      const b=options[k];
-      if (!gap && (a.type!=='drink'||b.type!=='drink')) continue;
-      if (gap && b.p.price>=gap) continue;
-      consider([a,b]);
-      if (!gap || a.p.price+b.p.price>=gap) continue;
-      for(let m=k;m<options.length;m++) {
-        const c=options[m];
-        if (a.p.price+c.p.price>=gap || b.p.price+c.p.price>=gap) continue;
-        consider([a,b,c]);
-      }
+  const candidates=[];
+  function consider(parts){
+    const total=parts.reduce((sum,o)=>sum+o.p.price,0);
+    if(total<gap || Object.keys(cart).length+new Set(parts.map(o=>o.p.id)).size>40)return;
+    const types=parts.map(o=>o.type).sort().join('+');
+    const tags=parts.map(o=>o.tag);
+    const group=kinds.has('meatSet')||kinds.has('chuduSet');
+    if(parts.length===2){
+      if(!gap && (!group||types!=='drink+drink'))return;
+      if(gap && parts.some(o=>o.p.price>=gap))return;
+      if(types==='drink+drink'){
+        if(!group && parts[0].p===parts[1].p)return;
+        if(!gap && already('drink')+2>guests)return;
+      }else if(parts[0].type===parts[1].type||types.includes('sauce'))return;
     }
+    let score=parts.reduce((n,o)=>n+o.rank,0)+parts.length*2;
+    if(group && !gap && types==='drink+drink')score-=15;
+    if(tags.includes('mors') && tags.includes('kompot'))score-=5;
+    if(tags.includes('aubergine') && tags.includes('mors'))score-=6;
+    if(tags.includes('vegetables') && tags.includes('pahlava'))score-=6;
+    candidates.push({parts,total,types,score,final:sub+total+feeFor(zone,sub+total)});
   }
-  candidates.sort((a,b)=>a.score-b.score);
-  const selected = [];
-  const used = new Set();
-  for (const pick of candidates) {
-    if (selected.length===4) break;
-    if (target==='gift' && gap<=150 && selected.some(x=>x.signature==='drink') && pick.signature!=='drink') continue;
-    if (gap && gap<=100 && selected.length && pick.total > gap+120) continue;
-    const single = pick.parts.length===1;
-    const signature=pick.signature;
-    const limit = single ? (signature==='drink' ? (gap<=200 ? 3 : 1) : 2) : (signature==='drink+drink'?2:1);
-    if (selected.filter(x=>x.signature===signature).length>=limit) continue;
-    if (pick.parts.every(o=>used.has(o.p.id))) continue;
-    if (!gap && kinds.has('salad') && signature!=='drink' && selected.filter(x=>x.signature!=='drink').length>=2) continue;
-    if (signature==='drink+drink' && selected.some(x=>x.signature===signature && x.parts.every(o=>o.tag==='lemonade')) && pick.parts.every(o=>o.tag==='lemonade')) continue;
-    if (signature==='drink+drink' && selected.some(x=>x.signature===signature && !x.parts.every(o=>o.tag==='lemonade')) &&
-        !pick.parts.every(o=>o.tag==='lemonade')) continue;
-    if (gap && selected.length && pick.total > gap + 160) continue;
-    if (signature==='drink' && selected.some(x=>x.signature==='drink' && x.parts[0].tag===pick.parts[0].tag)) continue;
-    selected.push(pick);
-    pick.parts.forEach(o=>used.add(o.p.id));
+  options.forEach((a,i)=>{
+    consider([a]);
+    for(let j=i;j<options.length;j++)consider([a,options[j]]);
+  });
+  candidates.sort((a,b)=>(gap?a.total-b.total:0)||a.score-b.score||a.total-b.total);
+  const selected=[],seen=new Set(),used=new Set();
+  for(const pick of candidates){
+    if(seen.has(pick.types)||pick.parts.some(o=>used.has(o.p.id)))continue;
+    if(gap && selected.length && pick.total>Math.max(gap+180,selected[0].total+120))continue;
+    selected.push(pick);seen.add(pick.types);pick.parts.forEach(o=>used.add(o.p.id));
+    if(selected.length===4)break;
   }
-  if (!gap && kinds.has('pizza') && drinks>=guests && !sweets && selected.some(x=>x.signature==='dessert')) {
-    heading='Оставили место для десерта?';
-    return {heading,save,selected:selected.filter(x=>x.signature==='dessert')};
+  if(selected.length===1){
+    const alt=candidates.find(p=>!seen.has(p.types)&&p.parts.every(o=>!used.has(o.p.id))) || candidates.find(p=>p.parts.every(o=>!used.has(o.p.id))&&(!gap||p.total<=selected[0].total+100));
+    if(alt)selected.push(alt);
   }
-  if (!gap && (kinds.has('grill') || kinds.has('lula'))) heading='К мясу рекомендуем';
-  if (!gap && kinds.has('hinkal') && selected[0]?.signature==='drink') {
-    heading='Что будете пить?';
-    return {heading,save,selected:selected.filter(x=>x.signature==='drink')};
-  }
-  if (target==='gift' && selected[0]?.signature==='drink') heading='Добавьте напиток и получите чуду в подарок';
-  if (target==='min' && kinds.size===1 && kinds.has('pizza')) heading='Что добавить к пицце?';
-  if (target==='min' && kinds.size===1 && kinds.has('plov')) heading='Что добавить к плову?';
-  if (target==='min' && kinds.has('bread')) {
-    if (kinds.size===1) heading='Что добавить к хачапури?';
-    selected.sort((a,b)=>Number(a.signature==='drink+drink' && a.parts[0].tag==='lemonade') - Number(b.signature==='drink+drink' && b.parts[0].tag==='lemonade'));
-  }
-  return {heading,save,selected};
+  return {target,gap,selected};
 }
 
 // Каждое дополнение остаётся отдельной позицией заказа, цены проверяет сервер.
@@ -1320,68 +1252,67 @@ function addSuggestion(parts) {
   window.__goal?.('add_to_cart',{item:parts.map(o=>o.p.name).join(' + '),price:parts.reduce((s,o)=>s+o.p.price,0)});
 }
 
-function renderUpsell() {
-  const container = document.getElementById('cart-upsell');
-  const sub = cartTotal();
+
+let picksAvailable=false, impressionKey='', impressionObserver;
+function renderUpsell(){
+  const container=byId('cart-upsell'),sub=cartTotal();
+  impressionObserver?.disconnect();
   container.replaceChildren();
-  if (!sub) return;
-  const {heading,save,selected} = recommendations(sub,deliveryZone);
-  const picks=selected.filter(x=>Object.keys(cart).length+new Set(x.parts.map(o=>o.p.id)).size<=40);
-  if (!picks.length) return;
-  container.innerHTML = `
-    <div class="cart-upsell-title">${heading}</div>
-    <div class="cart-upsell-viewport">
-      <div class="cart-upsell-row" id="cart-upsell-row"></div>
-      <button type="button" class="upsell-arrow upsell-arrow-prev" id="upsell-arrow-prev" aria-label="Назад">‹</button>
-      <button type="button" class="upsell-arrow upsell-arrow-next" id="upsell-arrow-next" aria-label="Вперёд">›</button>
-    </div>`;
-  const row = document.getElementById('cart-upsell-row');
-  for (const {parts,total} of picks) {
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'upsell-card';
-    const items = [...new Set(parts.map(o=>o.p))];
+  picksAvailable=false;
+  if(!sub||!deliveryZone)return;
+  const {target,gap,selected}=recommendations(sub,deliveryZone);
+  picksAvailable=!!selected.length;
+  if(!picksAvailable && target!=='min')return;
+  const title=document.createElement('h3');
+  title.className='cart-upsell-title';
+  title.textContent=target==='min'?`До минимального заказа ещё ${money(gap)}`:
+    target==='free'?`Ещё ${money(gap)} до бесплатной доставки`:
+    target==='gift'?`Ещё ${money(gap)} до чуду в подарок`:'К вашему заказу';
+  container.append(title);
+  if(!picksAvailable)return;
+  const row=document.createElement('div');
+  row.className='cart-upsell-row';row.id='cart-upsell-row';
+  container.append(row);
+  const signature=[deliveryZone.id,target,sub,...selected.map(x=>x.parts.map(o=>o.p.id).join('+'))].join('|');
+  for(const {parts,total,final} of selected){
+    const card=document.createElement('button');
+    card.type='button';card.className='upsell-card';
+    const items=[...new Set(parts.map(o=>o.p))];
     card.dataset.id=items.map(p=>p.id).join(',');
     const name=items.map(p=>{
       const qty=parts.filter(o=>o.p===p).length;
-      const title=items.length>1 ? ({'napitok-mors':'Морс','napitok-kompot':'Компот','salat-ovoshnoy':'Овощной салат','tort-kapriz':'Дамский каприз'})[p.id] : '';
-      return (qty>1 ? qty+' × ' : '') + (title || cardName(p));
+      const title=items.length>1 || p.id==='salat-ovoshnoy' ? ({'napitok-mors':'Морс','napitok-kompot':'Компот','salat-ovoshnoy':'Овощной салат','tort-kapriz':'Дамский каприз'})[p.id] : '';
+      return (qty>1?qty+' × ':'')+(title||cardName(p));
     }).join(' + ');
-    const delta=total-save;
-    const benefit = save ? (delta > 0 ? `Доплата ${money(delta)} с учётом доставки` : delta===0 ? 'Итог не изменится' : `Итог ниже на ${money(-delta)}`) : '';
-    const caption = parts[0].type==='sauce' ? 'Доп. порция · ' + name : name;
-    card.setAttribute('aria-label',`Добавить ${caption} за ${money(total)}. ${benefit}`);
+    const delta=final-(sub+deliveryCost());
+    const benefit=target!=='free'?'':delta>0?(parts.length===1 && parts[0].type==='drink'?'С напитком итог вырастет на ':'Итог вырастет на ')+money(delta):delta===0?'Итог не изменится':'Итог ниже на '+money(-delta);
     const photos=document.createElement('div');
     photos.className='suggestion-photos';
-    for (const p of items) {
-      const thumb=thumbStyleAndText(p), tile=document.createElement('div');
-      tile.className='upsell-thumb'; tile.style.cssText=thumb.style; tile.textContent=thumb.text;
-      photos.appendChild(tile);
+    for(const p of items){
+      const thumb=thumbStyleAndText(p),tile=document.createElement('div');
+      tile.className='upsell-thumb';tile.style.cssText=thumb.style;tile.textContent=thumb.text;
+      photos.append(tile);
     }
-    card.innerHTML=`<div class="upsell-name">${safeText(caption)}</div>
-      ${benefit ? `<div class="upsell-benefit">${benefit}</div>` : ''}
+    card.innerHTML=`<div class="upsell-name">${safeText(name)}</div>
+      ${benefit?`<div class="upsell-benefit">${benefit}</div>`:''}
+      <div class="new-total">Итого ${money(final)}</div>
       <div class="upsell-price">${money(total)} <b aria-hidden="true">+</b></div>`;
     card.prepend(photos);
-    card.addEventListener('click',()=>addSuggestion(parts),{once:true});
-    row.appendChild(card);
+    card.setAttribute('aria-label',`Добавить ${name} за ${money(total)}. Итого ${money(final)}. ${benefit}`);
+    card.onclick=()=>{
+      if(!card.isConnected)return;
+      trackAction('recommendation_added',target);
+      addSuggestion(parts);
+    };
+    row.append(card);
   }
-
-  const prevBtn = document.getElementById('upsell-arrow-prev');
-  const nextBtn = document.getElementById('upsell-arrow-next');
-  const scrollStep = () => Math.round(row.clientWidth * 0.8) || 120;
-  const updateArrows = () => {
-    const maxScroll = row.scrollWidth - row.clientWidth - 1;
-    prevBtn.classList.toggle('is-hidden', row.scrollLeft <= 2);
-    nextBtn.classList.toggle('is-hidden', row.scrollLeft >= maxScroll || maxScroll <= 0);
-  };
-  prevBtn.addEventListener('click', () => {
-    row.scrollBy({ left: -scrollStep(), behavior: 'smooth' });
-  });
-  nextBtn.addEventListener('click', () => {
-    row.scrollBy({ left: scrollStep(), behavior: 'smooth' });
-  });
-  row.addEventListener('scroll', updateArrows);
-  updateArrows();
+  if('IntersectionObserver' in window){
+    impressionObserver=new IntersectionObserver(entries=>{
+      if(!entries.some(e=>e.isIntersecting&&e.target===row)||!row.isConnected||!document.body.classList.contains('cart-open')||signature===impressionKey)return;
+      if(trackAction('recommendation_view',target))impressionKey=signature;
+    },{root:document.querySelector('.cart-scroll'),threshold:0.2});
+    impressionObserver.observe(row);
+  }
 }
 
 /* ================= ПРОМОКОД ================= */
@@ -1420,6 +1351,13 @@ document.getElementById('cutlery-minus').addEventListener('click', () => {
 
 /* ================= КОРЗИНА (ПАНЕЛЬ) ================= */
 function openCart() {
+  if(document.body.classList.contains('cart-open'))return;
+  trackAction('cart_open');impressionKey='';
+  byId('cart-drawer').inert=false;
+  byId('cart-drawer').setAttribute('aria-hidden','false');
+  refreshProducts();
+  renderUpsell();
+  byId('cart-close').focus({preventScroll:true});
   checkWorkingHours();
   document.getElementById('cart-drawer').classList.add('open');
   document.getElementById('cart-overlay').classList.add('open');
@@ -1427,11 +1365,15 @@ function openCart() {
   updateScrollLock();
 }
 function closeCart() {
+  byId('cart-drawer').inert=true;
+  byId('cart-drawer').setAttribute('aria-hidden','true');
+
   document.getElementById('cart-drawer').classList.remove('open');
   document.getElementById('cart-overlay').classList.remove('open');
   document.body.classList.remove('cart-open');
   closeAddressModal();
   updateScrollLock();
+  if(!byId('cart-fab').hidden)byId('cart-fab').focus({preventScroll:true});
 }
 document.getElementById('cart-fab').addEventListener('click', openCart);
 document.getElementById('cart-close').addEventListener('click', closeCart);
@@ -1447,36 +1389,29 @@ let addressMarkerRef = null;
 // до этого браузер ничего не отправляет в Яндекс (политика конфиденциальности это и обещает).
 const byId = id => document.getElementById(id);
 const streetInput = byId('addr-street');
-const pinIcon = '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#487648" stroke-width="2"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>';
+
 const modes = {
   flat: ['Квартира', ['Квартира', 'Подъезд', 'Этаж', 'Домофон']],
   office: ['Офис', ['Компания или БЦ', 'Офис', 'Этаж', 'Вход или проходная']],
   outside: ['У входа', []]
 };
-let building = '', details = null, afterAddress = false;
-const sheet = document.createElement('dialog');
-sheet.id = 'handoff';
-sheet.setAttribute('aria-labelledby','handoff-title');
-sheet.innerHTML = `
-  <form>
-    <button class="dismiss" type="button" aria-label="Закрыть">×</button>
-    <h2 id="handoff-title">Детали доставки</h2>
-    <button type="button" class="place">${pinIcon}<span></span><small>Изменить</small></button>
-    <div class="detail"></div>
+let building='',details=null;
+const sheet=document.createElement('section');
+sheet.id='handoff';sheet.hidden=true;
+sheet.innerHTML=`<h3>Детали для курьера</h3>
     <div class="modes">${Object.entries(modes).map(([key,[label]])=>`<button type="button" data-mode="${key}">${label}</button>`).join('')}</div>
     <p class="optional"></p>
     <div class="fields"></div>
     <textarea maxlength="300" aria-label="Комментарий курьеру" placeholder="Комментарий курьеру"></textarea>
-    <button type="submit" class="save">Сохранить</button>
-  </form>`;
-document.body.append(sheet);
+    <div class="handoff-error" role="alert"></div>`;
+byId('checkout-form').before(sheet);
 const courierNote = sheet.querySelector('textarea');
 let mode, drafts;
 function chooseMode(key) {
   if (mode) drafts[mode] = {values:Array.from(sheet.querySelectorAll('input'),i=>i.value), note:courierNote.value};
   mode = key;
   sheet.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===key)));
-  sheet.querySelector('.optional').textContent = key==='outside' ? 'Курьер позвонит по прибытии' : 'Заполните, если нужно';
+  sheet.querySelector('.optional').textContent = key==='outside' ? 'Встречу у входа, позвоните по прибытии' : 'Заполните, если нужно';
   sheet.querySelector('.fields').replaceChildren(...modes[key][1].map((label,i)=>{
     const input = document.createElement('input');
     input.placeholder = label;
@@ -1500,30 +1435,26 @@ function chooseMode(key) {
     key==='office' ? 'Например, позвоните у шлагбаума, я выйду' : 'Комментарий курьеру';
   courierNote.value = drafts[key]?.note || '';
 }
-function openDetails(){
-  if(!building) return openAddressModal(true);
-  sheet.querySelector('.place span').textContent=building;
-  sheet.querySelector('.detail').textContent=zoneSummary(deliveryZone);
-  drafts=details ? {[details.key]:details} : {};
-  mode=null;
-  chooseMode(details?.key || 'flat');
-  sheet.showModal();
-}
-sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>chooseMode(b.dataset.mode));
-sheet.querySelector('.dismiss').onclick=()=>sheet.close();
-sheet.querySelector('.place').onclick=()=>{sheet.close();openAddressModal(true)};
-sheet.querySelector('form').onsubmit=e=>{
-  e.preventDefault();
+
+function saveHandoff(){
+  if(!building || !mode)return;
   const values=Array.from(sheet.querySelectorAll('input'),i=>i.value.trim());
   const next={key:mode,values,note:courierNote.value.trim()};
   const address=formatHandoff(building,next);
-  if(address.length>300){sheet.querySelector('.optional').textContent='Сократите адрес на '+(address.length-300)+' симв.';return}
-  details=next;
-  byId('address').value=address;
+  const warning=sheet.querySelector('.handoff-error');
+  warning.textContent=address.length>300?'Сократите адрес на '+(address.length-300)+' симв.':'';
+  details=next;byId('address').value=address;
   rememberBuilding();
-  sheet.close();
-  renderTotals();
-};
+}
+function resetHandoff(){
+  drafts=details?{[details.key]:details}:{};
+  mode=null;
+  chooseMode(details?.key||'flat');
+  saveHandoff();
+}
+sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{chooseMode(b.dataset.mode);saveHandoff()});
+sheet.addEventListener('input',saveHandoff);
+
 function formatHandoff(street, choice){
   const {key,values}=choice;
   const labels=key==='office'?['','офис ','этаж ','вход ']:['кв. ','подъезд ','этаж ','домофон '];
@@ -1544,40 +1475,38 @@ byId('addr-comment').remove();
 streetInput.nextElementSibling.textContent='Проверим, доставляем ли мы к вам и сколько это стоит.';
 byId('addr-save').textContent='Сохранить адрес';
 byId('promo-open').hidden=true;
-const cartAddress=document.createElement('button');
-cartAddress.type='button';
-cartAddress.id='cart-location';
-cartAddress.innerHTML=pinIcon+'<span></span><b>Изменить</b><i></i>';
-const cartTerms=document.createElement('div');
-cartTerms.id='cart-terms';
-byId('delivery-bar').before(cartAddress,cartTerms);
-cartAddress.onclick=openDetails;
+
+const courierIcon=`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="14" cy="4" r="2"/><path d="m8 13 3-5 3 1 2 4h4m-7-4-2 6 4 3v4M10 15l-2 4-4 2M4 6h4v6H3z"/></svg>`;
+function addressRow(id){
+  const button=document.createElement('button');
+  button.id=id;button.type='button';button.className='address-row';
+  button.innerHTML=courierIcon+'<span>Указать адрес доставки</span><i aria-hidden="true"></i>';
+  button.onclick=openAddressModal;
+  return button;
+}
+document.querySelector('.cart-drawer-header h2').textContent='Корзина';
+const cartAddress=addressRow('cart-location');
+const deliveryBox=byId('delivery-bar');
+deliveryBox.innerHTML='<div class="cart-terms-head"><strong>Доставка</strong><button type="button">Условия ›</button></div>';
+deliveryBox.querySelector('button').onclick=openDeliveryInfo;
+deliveryBox.append(cartAddress);
+byId('open-address-btn').remove();
+const backMenu=document.createElement('button');
+backMenu.type='button';backMenu.id='back-to-menu';backMenu.textContent='Вернуться в меню';
+backMenu.onclick=closeCart;
+byId('cart-upsell').after(backMenu);
 function zoneSummary(zone){
-  const cost=feeFor(zone,cartTotal());
-  return 'Заказ от '+money(zone.minimum)+' · Доставка '+(cost?money(cost):'бесплатно')+
-    ' · Бесплатно от '+money(zone.freeFrom);
+  const fee=feeFor(zone,cartTotal());
+  return 'Заказ от '+money(zone.minimum)+' · '+(fee?'Доставка '+money(fee):'Доставка бесплатно')+' · Бесплатно от '+money(zone.freeFrom);
 }
 function refreshLocation(){
-  const home=byId('home-location');
-  const label=building || 'Куда привезти?';
-  const summary=deliveryZone ? zoneSummary(deliveryZone) : '';
-  for(const button of [home,cartAddress]){
-    if(!button) continue;
-    button.disabled=!zones.length;
-    button.querySelector('span').textContent=label;
-    button.classList.toggle('chosen',!!building);
+  for(const btn of [cartAddress,byId('home-location')]){
+    btn.disabled=!zones.length;
+    btn.querySelector('span').textContent=building||'Указать адрес доставки';
   }
-  cartTerms.hidden=!building;
-  cartTerms.textContent=summary;
-  if(home)home.querySelector('small').textContent=summary || 'До 3 км от кухни у м. Нагорная';
-  if(checkAddress){
-    checkAddress.disabled=!zones.length;
-    checkAddress.textContent=building ? building+' · Изменить' : 'Проверить адрес';
-    const hint=byId('delivery-hint');
-    hint.textContent=summary || (zones.length ? 'Доставка от '+money(zones[0].fee)+' · Заказ от '+money(zones[0].minimum) : deliveryStatus);
-  }
-  byId('address-summary').textContent=details ? byId('address').value : building ? 'Квартира, офис или у входа' : 'Указать адрес доставки';
+  sheet.hidden=!building;
 }
+
 function selectBuilding(street,coords){
   const zone=zoneOf(coords);
   if(!zone) return;
@@ -1588,7 +1517,7 @@ function selectBuilding(street,coords){
   building=street;
   deliveryGeo={lat:coords[0],lon:coords[1]};
   deliveryZone=zone;
-  rememberBuilding();
+  resetHandoff();
 }
 function restoreBuilding(){
   try{
@@ -1604,8 +1533,7 @@ function restoreBuilding(){
     const full=formatHandoff(street,choice);
     if(full.length>300)return;
     details=choice;
-    byId('address').value=full;
-    rememberBuilding();
+    resetHandoff();
   }catch{}
 }
 const mapState=document.createElement('div');
@@ -1615,6 +1543,7 @@ byId('delivery-map').before(mapState);
 let mapTimer;
 function mapSlow(){
   if(addressMarkerRef) return;
+  if(!mapState.querySelector('button'))trackAction('map_error','load');
   mapState.innerHTML='<span>Карта загружается дольше обычного</span><button type="button">Повторить</button><a href="tel:+79670359843">Позвонить</a>';
   mapState.querySelector('button').onclick=()=>{
     if(ymapsLoading && typeof ymaps==='undefined'){
@@ -1793,6 +1722,7 @@ function showZone(zone) {
   const warning = document.getElementById('zone-warning');
   const info = document.getElementById('zone-info');
   warning.textContent = 'Пока сюда не доставляем. Работаем в радиусе 3 км от кухни у м. Нагорная.';
+  if(!zone && warning.hidden)trackAction('zone_result','outside');
   warning.hidden = !!zone;
   document.getElementById('addr-save').disabled = !zone;
   info.hidden = !zone;
@@ -1801,11 +1731,9 @@ function showZone(zone) {
   }
 }
 
-function openAddressModal(next) {
-  if (!zones.length) return;
-  document.getElementById('address-overlay').classList.add('open');
-  document.getElementById('address-modal').classList.add('open');
-  afterAddress=next===true;
+function openAddressModal(e){
+  if(!zones.length)return;
+  beginDialog('address',e?.currentTarget);
   cancelLookup();
   streetInput.value=building;
   waitForMap();
@@ -1814,14 +1742,10 @@ function openAddressModal(next) {
   setTimeout(() => { if (deliveryMap) deliveryMap.container.fitToViewport(); }, 250);
   updateScrollLock();
 }
-function closeAddressModal() {
-  cancelLookup();
-  streetInput.value=building;
-  refreshLocation();
-  clearTimeout(mapTimer);
-  document.getElementById('address-overlay').classList.remove('open');
-  document.getElementById('address-modal').classList.remove('open');
-  updateScrollLock();
+function closeAddressModal(){
+  if(!byId('address-modal').classList.contains('open'))return;
+  cancelLookup();streetInput.value=building;clearTimeout(mapTimer);
+  finishDialog('address');
 }
 /* Ввели адрес текстом — метка на карте сама переезжает на этот адрес */
 let streetTimer = null;
@@ -1906,7 +1830,7 @@ streetInput.addEventListener('input',()=>{
   cancelLookup();
   streetTimer=setTimeout(moveMapToTypedAddress,550);
 });
-byId('open-address-btn').addEventListener('click',openDetails);
+
 document.getElementById('address-close').addEventListener('click', closeAddressModal);
 document.getElementById('address-overlay').addEventListener('click', closeAddressModal);
 
@@ -1918,23 +1842,27 @@ document.getElementById('addr-save').addEventListener('click', () => {
   selectBuilding(street,point);
   closeAddressModal();
   renderCartWidgets();
-  if(afterAddress)openDetails();
+  trackAction('zone_result',deliveryZone.id);
 });
 
 /* ================= ОФОРМЛЕНИЕ ЗАКАЗА ================= */
 // Выбор адреса доступен до проверки имени и телефона.
 byId('checkout-submit').addEventListener('click',event=>{
-  if(!deliveryZone){
+  if(!deliveryZone || cartTotal()<deliveryZone.minimum){
     event.preventDefault();
-    if(kitchenHours().open)openAddressModal(true);
-    else checkWorkingHours();
+    if(!kitchenHours().open)return checkWorkingHours();
+    if(!deliveryZone)openAddressModal(event);
+    else if(picksAvailable)jumpToExtras();else closeCart();
   }
 });
+byId('checkout-form').addEventListener('invalid',e=>{
+  if(byId('checkout-form').querySelector(':invalid')===e.target)trackAction('checkout_error','required');
+},true);
 document.getElementById('checkout-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const errorEl = document.getElementById('form-error');
   errorEl.textContent = '';
-  if(byId('address-modal').classList.contains('open') || sheet.open) return;
+  if(byId('address-modal').classList.contains('open') || byId('info-modal').classList.contains('open')) return;
   if (!kitchenHours().open) {
     checkWorkingHours();
     return;
@@ -1952,10 +1880,14 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   }
 
   if (!document.getElementById('address').value.trim() || !deliveryGeo || !deliveryZone || zoneOf([deliveryGeo.lat,deliveryGeo.lon])!==deliveryZone) {
-    openAddressModal(true);
+    openAddressModal({currentTarget:byId('checkout-submit')});
     return;
   }
 
+  saveHandoff();
+  if(byId('address').value.length>300){
+    sheet.scrollIntoView({block:'center'});trackAction('checkout_error','address');return;
+  }
   const items = keys.map((key) => {
     const line = cart[key];
     const payload = { id: line.productId, qty: line.qty };
@@ -1975,6 +1907,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   };
 
   if(customer.comment.length>600){
+    trackAction('checkout_error','comment');
     errorEl.textContent='Сократите комментарии до 600 символов.';
     return;
   }
@@ -2004,6 +1937,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     }
     if (!res.ok || !data.confirmationUrl || new URL(data.confirmationUrl).protocol !== 'https:') {
       unlock();
+      trackAction('checkout_error','server');refreshProducts();
       errorEl.textContent = data.error || 'Не удалось оформить заказ';
       return;
     }
@@ -2024,6 +1958,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     else setTimeout(goPay, 650);
   } catch (err) {
     unlock();
+    trackAction('checkout_error','network');
     errorEl.textContent = 'Ошибка сети, попробуйте ещё раз';
   }
 });
@@ -2046,30 +1981,99 @@ function kitchenHours(now = Date.now() + clockOffset) {
   return { open:true, text:'Принимаем заказы до 22:00' };
 }
 // Срок доставки и условия доступны до добавления первого блюда.
-const deliveryBanner = document.getElementById('hours-banner');
-deliveryBanner.classList.remove('hours-banner');
-deliveryBanner.style.cssText = 'max-width:1100px;margin:12px auto 0;padding:0 clamp(12px,2vw,20px)';
-deliveryBanner.innerHTML = `
-  <button type="button" aria-controls="info-modal" style="width:100%;display:flex;align-items:center;gap:clamp(10px,2vw,16px);padding:13px clamp(12px,2vw,20px);background:var(--delivery-bg);border:0;border-radius:16px;text-align:left;font:inherit;color:var(--ink);cursor:pointer">
-    <span style="display:grid;place-items:center;flex:none;width:clamp(36px,10vw,46px);aspect-ratio:1;border-radius:50%;background:var(--accent);color:white">
-      <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
-    </span>
-    <span style="flex:1;line-height:1.25">
-      <strong style="display:block;font-size:clamp(16px,4.7vw,23px);font-weight:800;letter-spacing:-.025em">Доставка ${deliveryDuration}</strong>
-      <span data-hours style="display:block;margin-top:3px;font-size:clamp(13px,3.5vw,15px);color:#445c42"></span>
-    </span>
-    <span style="font-size:clamp(0px,calc(100vw - 510px),15px);font-weight:600;color:var(--accent-dark)">Условия доставки</span>
-    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l6 6-6 6"/></svg>
-  </button>`;
-deliveryBanner.querySelector('button').addEventListener('click', openDeliveryInfo);
-if(!checkAddress){
-  const home=document.createElement('button');
-  home.type='button';
-  home.id='home-location';
-  home.innerHTML=pinIcon+'<span>Куда привезти?</span><small></small><b>Изменить</b><i></i>';
-  home.onclick=()=>openAddressModal();
-  deliveryBanner.append(home);
+
+const deliveryBanner=byId('hours-banner');
+deliveryBanner.className='delivery-panel';
+deliveryBanner.innerHTML=`<button type="button" class="delivery-time" aria-controls="info-modal">
+ <span><strong>Доставка ${deliveryDuration}</strong><span data-hours></span></span>
+ <span class="terms-link">Условия доставки <span aria-hidden="true">›</span></span></button>`;
+deliveryBanner.querySelector('button').onclick=openDeliveryInfo;
+deliveryBanner.append(addressRow('home-location'));
+document.querySelector('.delivery-quick')?.remove();
+document.querySelector('.cat-intro .back')?.remove();
+if(window.ONLY_CATEGORY)byId('category-nav-row').after(document.querySelector('.cat-intro'));
+const gift=document.querySelector('.gift-hero');
+if(gift&&!window.ONLY_CATEGORY){
+  const link=document.createElement('a');
+  link.href='/menu/akcii-i-nabory';link.className=gift.className;
+  link.setAttribute('aria-label','Чуду в подарок. Перейти к наборам');
+  link.append(...gift.childNodes);gift.replaceWith(link);
+  link.onclick=e=>{
+    const target=document.querySelector('[data-id="set-assorti-4"]')||document.querySelector('.menu-section');
+    if(target && !e.ctrlKey && !e.metaKey){e.preventDefault();target.scrollIntoView({block:'start'})}
+  };
 }
+
+const mobileBar=document.createElement('div');
+mobileBar.id='order-dock';
+const floatingCart=byId('cart-fab');
+floatingCart.before(mobileBar);
+mobileBar.innerHTML='<button type="button" class="dock-menu">☰ Меню</button>';
+mobileBar.append(floatingCart);
+mobileBar.firstElementChild.onclick=openMobileMenu;
+const chatAction=()=>{
+  const btn=byId('dbchat-btn');
+  if(btn)btn.title='Чат с оператором';
+};
+window.addEventListener('load',chatAction);
+function jumpToExtras(){
+  const target=byId('cart-upsell'),scroll=document.querySelector('.cart-scroll');
+  const first=target.querySelector('button');
+  first?.focus({preventScroll:true});
+  scroll.scrollTop+=target.getBoundingClientRect().top-scroll.getBoundingClientRect().top-10;
+}
+
+function sortProducts(list){
+  const featured=['set-meat-2','combo-chudu-two','set-assorti-4','combo-chudu-big','set-meat-6'];
+  const rank=p=>{const i=featured.indexOf(p.id);return i<0?featured.length:i};
+  return list.filter(p=>!p.stop).sort((a,b)=>sectionRank(a)-sectionRank(b)||rank(a)-rank(b));
+}
+let refreshing=false;
+async function refreshProducts(){
+  if(!cartRestored||refreshing||byId('checkout-form').dataset.sending)return;
+  refreshing=true;
+  try{
+    const res=await fetch('/api/products',{cache:'no-store'});
+    if(!res.ok)return;
+    const updated=sortProducts(await res.json());
+    if(JSON.stringify(updated)===JSON.stringify(products)||byId('checkout-form').dataset.sending)return;
+    const notices=[];
+    for(const [key,line] of Object.entries(cart)){
+      const p=updated.find(p=>p.id===line.productId);
+      const price=line.type==='variant'?p?.variants?.find(v=>v.id===line.variantId)?.price:p?.price;
+      if(!Number.isFinite(price)||price<=0){
+        notices.push(line.name+' больше нет в продаже');delete cart[key];
+      }else if(line.price!==price){
+        line.price=price;notices.push('Цена изменилась: '+line.name);
+      }
+    }
+    products=updated;
+    if(byId('picker-modal').classList.contains('open'))closePicker();
+    renderCategoryNav();renderMenu();renderCartWidgets();
+    if(notices.length)byId('form-error').textContent=notices.join('. ');
+  }catch{}finally{refreshing=false}
+}
+setInterval(()=>{if(!document.hidden && document.body.classList.contains('cart-open'))refreshProducts()},60000);
+window.addEventListener('pageshow',e=>{
+  if(!e.persisted)return;
+  try{
+    if(!localStorage.getItem(CART_KEY)){cart={};cutleryCount=0;closeCart()}
+    else cart={};
+    restoreCart();restoreBuilding();renderCartWidgets();
+  }catch{}
+  refreshProducts();
+});
+
+byId('mobile-menu-drawer').inert=true;
+byId('cart-drawer').inert=true;
+byId('address-close').setAttribute('aria-label','Закрыть');
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||byId('legal-modal').classList.contains('open'))return;
+  if(byId('mobile-menu-drawer').classList.contains('open'))closeMobileMenu();
+  else if(byId('picker-modal').classList.contains('open'))closePicker();
+  else if(document.body.classList.contains('cart-open'))closeCart();
+},true);
+
 function checkWorkingHours() {
   const now = Date.now() + clockOffset;
   const banner = deliveryBanner;
@@ -2225,3 +2229,4 @@ document.addEventListener('pointerdown', function (e) {
   modal.addEventListener('touchend', finish);
   modal.addEventListener('touchcancel', finish);
 })();
+
