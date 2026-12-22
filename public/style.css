@@ -1894,3 +1894,26 @@ body #dbchat-btn{background:white;color:var(--accent-dark);border:1px solid #e8e
 }
 @media(min-width:900px){body{transition:none}}
 @media(prefers-reduced-motion:reduce){.cart-drawer,.cart-overlay,.picker-modal,.mobile-menu-drawer{transition:none!important}}
+/* Дополнения к заказу */
+#cart-upsell .extra-header{display:flex;align-items:center;gap:6px;margin:18px 0 10px}
+#cart-upsell .cart-upsell-title{margin:0 auto 0 0;color:#222}
+#cart-upsell .extra-tip{font-size:14px;line-height:1.4;font-weight:500;color:#222;margin:0 0 12px}
+#cart-upsell .extra-arrow{display:none;width:34px;height:34px;border-radius:50%;background:#f5f4f1;font-size:23px;line-height:1;color:#222}
+#cart-upsell-row{overscroll-behavior-x:contain;touch-action:pan-x pan-y;align-items:stretch}
+#cart-upsell-row .upsell-card{background:#f5f4f1;color:#222;flex:0 0 43%;padding:8px;gap:4px;box-shadow:none}
+#cart-upsell-row .suggestion-photos{display:flex;gap:3px;width:100%;margin:0}
+#cart-upsell-row .upsell-thumb{height:88px;flex:1;min-width:0;margin:0;border-radius:10px}
+#cart-upsell-row .upsell-name{font-size:14px;line-height:1.25;color:#222;overflow-wrap:anywhere;padding:3px 0 0;margin:0}
+#cart-upsell-row .new-total{font-weight:500;font-size:12px;margin:0 0 4px;color:#625f5a}
+#cart-upsell-row .upsell-price{display:flex;justify-content:space-between;align-items:center;font-size:15px;color:#222;padding:0;gap:2px;white-space:nowrap}
+#cart-upsell-row .upsell-price b{display:grid;place-items:center;width:30px;height:30px;background:#487648;border-radius:50%;color:white;font-size:19px;line-height:1}
+@media(min-width:900px){
+ #cart-upsell .extra-arrow{display:block}
+ #cart-upsell-row .upsell-card{flex-basis:calc((100% - 18px)/3)}
+ #cart-upsell-row .upsell-thumb{height:76px}
+ #cart-upsell-row .upsell-name{font-size:13px}
+}
+@media(max-width:350px){#cart-upsell-row .upsell-card{padding:6px}#cart-upsell-row .upsell-price{font-size:14px}}
+
+#cart-upsell .extra-arrow{border:0;cursor:pointer}
+#cart-upsell .extra-arrow:hover{background:#eaeae6}
