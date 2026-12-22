@@ -352,6 +352,14 @@ function renderProductCard(p) {
   const thumbData = thumbStyleAndText(p);
   thumb.style.cssText = thumbData.style;
   thumb.textContent = thumbData.text;
+  const labels = {'set-meat-2':'На двоих','set-assorti-4':'На компанию'};
+  if(p.id==='combo-chudu-two' && p.oldPrice>p.price) labels[p.id]='−'+money(p.oldPrice-p.price);
+  if(labels[p.id]){
+    const tag=document.createElement('span');
+    tag.className='set-label';
+    tag.textContent=labels[p.id];
+    thumb.append(tag);
+  }
 
   const body = document.createElement('div');
   body.className = 'product-body';
@@ -393,53 +401,42 @@ function renderCardAction(card, product) {
     return;
   }
 
-  if (product.type === 'combo') {
-    const old = product.oldPrice ? `<span class="old-price">${product.oldPrice} ₽</span>` : '';
-    slot.innerHTML = `<button class="view-btn">${old}<span class="cur-price">${product.price} ₽</span><span class="btn-arrow">→</span></button>`;
-    slot.querySelector('.view-btn').addEventListener('click', () => openComboPicker(product));
+  const qty=totalQtyForProduct(product.id);
+  const combo=product.type==='combo', variant=product.type==='variant';
+  if(!qty){
+    const prices=variant ? product.variants.map(v=>v.price).filter(Number.isFinite) : [];
+    const price=prices.length ? Math.min(...prices) : product.price;
+    const old=combo && product.oldPrice>price ? '<span class="old-price">'+money(product.oldPrice)+'</span>' : '';
+    const action=combo||variant ? 'Выбрать' : 'Добавить';
+    slot.innerHTML='<button type="button" class="view-btn">'+old+'<span class="cur-price">'+
+      (variant?'от ':'')+money(price)+'</span><span class="btn-arrow">'+(combo||variant?'→':'+')+'</span></button>';
+    const add=slot.querySelector('button');
+    add.setAttribute('aria-label',action+' '+product.name+', '+(variant?'от ':'')+money(price));
+    add.onclick=()=>combo||variant ? openDetailFor(product) : addSimpleToCart(product);
     return;
   }
-
-  if (product.type === 'variant') {
-    const totalQty = totalQtyForProduct(product.id);
-    const variants = product.variants.map(v => v.price).filter(Number.isFinite);
-    const startingPrice = variants.length ? Math.min(...variants) : product.price;
-    if (totalQty === 0) {
-      slot.innerHTML = `<button class="view-btn"><span class="cur-price">от ${startingPrice} ₽</span><span class="btn-arrow">→</span></button>`;
-      slot.querySelector('.view-btn').addEventListener('click', () => openVariantPicker(product));
-    } else {
-      slot.innerHTML = `<div class="qty-stepper" title="Изменить в корзине"><span>${totalQty}</span></div>`;
-      slot.querySelector('.qty-stepper').addEventListener('click', () => openVariantPicker(product));
-    }
-    return;
-  }
-
-  const key = product.id;
-  const qty = cart[key] ? cart[key].qty : 0;
-
-  if (qty === 0) {
-    slot.innerHTML = `<button class="view-btn"><span class="cur-price">${product.price} ₽</span><span class="btn-arrow">→</span></button>`;
-    const add = slot.querySelector('.view-btn');
-    add.querySelector('.btn-arrow').textContent = '+';
-    add.setAttribute('aria-label', `Добавить ${product.name}, ${money(product.price)}`);
-    add.addEventListener('click', () => addSimpleToCart(product));
-  } else {
-    slot.innerHTML = `
-      <div class="qty-stepper">
-        <button data-action="minus">−</button>
-        <span>${qty}</span>
-        <button data-action="plus">+</button>
-      </div>
-    `;
-    slot.querySelector('[data-action="minus"]').addEventListener('click', () => {
-      changeSimpleQty(product, -1);
-      renderCardAction(card, product);
-    });
-    slot.querySelector('[data-action="plus"]').addEventListener('click', () => {
-      changeSimpleQty(product, 1);
-      renderCardAction(card, product);
-    });
-  }
+  const lines=Object.entries(cart).filter(([,line])=>line.productId===product.id);
+  const samePrice=lines.every(([,line])=>line.price===lines[0][1].price);
+  const sum=lines.reduce((n,[,line])=>n+line.qty*line.price,0);
+  const label=samePrice ? qty+' × '+money(lines[0][1].price) : qty+' шт. · '+money(sum);
+  slot.innerHTML='<div class="qty-stepper"><button type="button" data-action="minus">−</button><span></span><button type="button" data-action="plus">+</button></div>';
+  const minus=slot.querySelector('[data-action="minus"]'),plus=slot.querySelector('[data-action="plus"]');
+  const counter=slot.querySelector('span');
+  counter.textContent=label;
+  counter.title='Итого '+money(sum);
+  const mixed=lines.some(([,line])=>line.variantId!==lines[0][1].variantId ||
+    JSON.stringify(line.comboSelections)!==JSON.stringify(lines[0][1].comboSelections));
+  minus.setAttribute('aria-label',(mixed?'Выбрать, что убрать из корзины':'Уменьшить количество')+' — '+product.name);
+  plus.setAttribute('aria-label','Добавить ещё — '+product.name);
+  plus.disabled=!combo && !variant && qty>=50;
+  minus.onclick=()=>{
+    if(mixed)return openCart();
+    if(!combo && !variant)return changeSimpleQty(product,-1);
+    const [key,line]=lines[lines.length-1];
+    if(--line.qty===0)delete cart[key];
+    renderCartWidgets();
+  };
+  plus.onclick=()=>combo||variant ? openDetailFor(product) : changeSimpleQty(product,1);
 }
 
 function totalQtyForProduct(productId) {
@@ -628,10 +625,10 @@ function openSimpleDetail(product) {
       : qty === 0
         ? `<button class="buy-btn wide" id="detail-add"><span class="cur-price">${product.price} ₽</span><span class="btn-plus">+</span></button>`
         : `<div style="display:flex;align-items:center;justify-content:space-between;">
-             <div class="qty-stepper" style="background:var(--accent);">
-               <button id="detail-minus" style="color:white;">−</button>
-               <span style="color:white;">${qty}</span>
-               <button id="detail-plus" style="color:white;">+</button>
+             <div class="qty-stepper">
+               <button id="detail-minus" aria-label="Уменьшить количество">−</button>
+               <span>${qty} × ${money(product.price)}</span>
+               <button id="detail-plus" aria-label="Увеличить количество">+</button>
              </div>
              <span style="font-weight:700;color:var(--accent);">${product.price * qty} ₽</span>
            </div>`;
@@ -893,43 +890,34 @@ function renderDeliveryBar() {
   if (!sub) { box.innerHTML = ''; return; }
   if (!zones.length) { box.textContent = deliveryStatus; return; }
   const minimum = deliveryZone?.minimum ?? zones[0].minimum;
-  const chips = [];
-  if (sub < minimum) {
-    chips.push({ pct: sub / minimum * 100, ico: '⚡', warn: true,
-      title: `Ещё ${money(minimum - sub)}`,
-      text: deliveryZone ? `до заказа от ${money(minimum)}` : `до минимума в зоне до 1 км` });
-  } else if (deliveryZone || zones.every(zone => sub >= zone.minimum)) {
-    chips.push({ pct: 100, ico: '✓', done: true, title: 'Минимум набран',
-      text: deliveryZone ? `заказ от ${money(minimum)}` : 'во всех трёх зонах' });
-  } else {
-    chips.push({ pct: 100, ico: '📍', title: `Минимум от ${money(minimum)}`,
-      text: 'выберите адрес для уточнения' });
+  const met=deliveryZone ? sub>=minimum : zones.every(z=>sub>=z.minimum);
+  const free=deliveryZone && deliveryCost()===0;
+  let chip=null;
+  if(sub<minimum){
+    chip={kind:'minimum',target:minimum,icon:'⚡',text:deliveryZone?'до заказа от '+money(minimum):'до минимального заказа от '+money(minimum)};
+  } else if(deliveryZone && !free){
+    chip={kind:'shipping',target:deliveryZone.freeFrom,icon:'🛵',text:'до бесплатной доставки'};
+  } else if(sub>=giftFrom-500 && sub<giftFrom){
+    chip={kind:'present',target:giftFrom,icon:'🎁',text:'до чуду в подарок'};
   }
-  if (deliveryZone && sub >= minimum && sub < deliveryZone.freeFrom && deliveryZone.freeFrom - sub <= 500) {
-    const { freeFrom } = deliveryZone;
-    chips.push({ pct: sub / freeFrom * 100, ico: '🛵', title: `Ещё ${money(freeFrom - sub)}`, text: 'до бесплатной доставки' });
-  }
-  if (sub >= giftFrom - 500) chips.push(sub >= giftFrom
-    ? { pct: 100, done: true, ico: '🎁', title: 'Чуду в подарок', text: 'доставка бесплатно в пределах 3 км' }
-    : { pct: sub / giftFrom * 100, ico: '🎁', title: `Ещё ${money(giftFrom - sub)}`, text: 'до чуду в подарок' });
-  const feeText = deliveryZone ? (deliveryCost() ? money(deliveryCost()) : 'бесплатно') : 'по адресу';
-  box.innerHTML = `
-    <div class="db-chips">
-      ${chips.map((c) => `
-        <button type="button" class="db-chip${c.warn ? ' warn' : ''}" data-info="1">
-          <span class="db-ring-wrap">${ringSvg(c.pct, c.done)}<span class="db-ring-ico">${c.ico}</span></span>
-          <span class="db-chip-text"><b>${c.title}</b><span>${c.text}</span></span>
-        </button>`).join('')}
-    </div>
-    ${sub >= giftFrom - 1000 && sub < giftFrom - 500 ? `<p class="gift-note">Чуду в подарок при заказе от ${money(giftFrom)}</p>` : ''}
-    <button type="button" class="db-line" data-info="1">🛵 Доставка ${feeText}<span>Условия доставки ›</span></button>
+  const feeText=deliveryZone ? (free?'бесплатно':money(deliveryCost())) : 'по адресу';
+  const giftNote=sub>=giftFrom-1000 && sub<giftFrom-500;
+  box.innerHTML=`
+    ${met?'<div class="minimum-ok">✓ Минимум набран'+(deliveryZone?'':' во всех зонах')+'</div>':''}
+    ${chip?`<div class="db-chips">
+      <button type="button" class="db-chip ${chip.kind}" data-info="1">
+        <span class="db-ring-wrap">${ringSvg(100*sub/chip.target,false)}<span class="db-ring-ico">${chip.icon}</span></span>
+        <span class="db-chip-text"><b>Ещё ${money(chip.target-sub)}</b><span>${chip.text}</span></span>
+      </button></div>`:''}
+    ${giftNote?'<p class="gift-note">Чуду в подарок при заказе от '+money(giftFrom)+'</p>':''}
+    <button type="button" class="db-line${free && !chip && sub<giftFrom?' free':''}" data-info="1">Доставка ${feeText}<span>Условия доставки ›</span></button>
   `;
   box.querySelectorAll('[data-info]').forEach((b) => b.addEventListener('click', openDeliveryInfo));
 }
 
 const deliveryDuration = '40–60 минут';
 function deliveryEstimate() {
-  return `<div class="delivery-estimate" style="display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 14px;border-radius:14px;background:var(--soft-bg);color:var(--ink);text-align:left;line-height:1.35">
+  return `<div class="delivery-estimate" style="display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 14px;border-radius:14px;background:var(--delivery-bg);color:var(--ink);text-align:left;line-height:1.35">
     <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-dark)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
     <div><strong style="font-size:16px">Доставка за ${deliveryDuration}</strong>
     <div style="font-size:13px;color:#60645d">Примерное время с учётом готовки</div></div>
@@ -997,6 +985,11 @@ function renderTotals() {
     if (!hours.open) {
       btn.disabled = true;
       btn.textContent = hours.text;
+      return;
+    }
+    if(!deliveryZone && sub>0){
+      btn.disabled=!!byId('checkout-form').dataset.sending;
+      btn.textContent='Указать адрес доставки';
       return;
     }
     const belowMin = sub < minimum;
@@ -1929,6 +1922,14 @@ document.getElementById('addr-save').addEventListener('click', () => {
 });
 
 /* ================= ОФОРМЛЕНИЕ ЗАКАЗА ================= */
+// Выбор адреса доступен до проверки имени и телефона.
+byId('checkout-submit').addEventListener('click',event=>{
+  if(!deliveryZone){
+    event.preventDefault();
+    if(kitchenHours().open)openAddressModal(true);
+    else checkWorkingHours();
+  }
+});
 document.getElementById('checkout-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const errorEl = document.getElementById('form-error');
@@ -2049,7 +2050,7 @@ const deliveryBanner = document.getElementById('hours-banner');
 deliveryBanner.classList.remove('hours-banner');
 deliveryBanner.style.cssText = 'max-width:1100px;margin:12px auto 0;padding:0 clamp(12px,2vw,20px)';
 deliveryBanner.innerHTML = `
-  <button type="button" aria-controls="info-modal" style="width:100%;display:flex;align-items:center;gap:clamp(10px,2vw,16px);padding:13px clamp(12px,2vw,20px);background:#edf4e9;border:0;border-radius:16px;text-align:left;font:inherit;color:var(--brand-dark);cursor:pointer">
+  <button type="button" aria-controls="info-modal" style="width:100%;display:flex;align-items:center;gap:clamp(10px,2vw,16px);padding:13px clamp(12px,2vw,20px);background:var(--delivery-bg);border:0;border-radius:16px;text-align:left;font:inherit;color:var(--ink);cursor:pointer">
     <span style="display:grid;place-items:center;flex:none;width:clamp(36px,10vw,46px);aspect-ratio:1;border-radius:50%;background:var(--accent);color:white">
       <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
     </span>
