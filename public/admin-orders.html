@@ -243,6 +243,16 @@
     </div>
   </div>
 
+  <div id="kitchen-tools" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0;padding:14px;background:white;border-radius:12px;border:1px solid #e6e4df">
+    <strong>Ресторан</strong><span id="kitchen-status" role="status" style="margin-right:auto">Проверяем расписание…</span>
+    <select aria-label="Режим ресторана" id="kitchen-duration" style="padding:10px;border:1px solid #deded8;border-radius:9px;font:inherit">
+      <option value="1">Открыть на 1 час</option>
+      <option value="2">Открыть на 2 часа</option>
+      <option value="3">Открыть на 3 часа</option>
+      <option value="0">Вернуть расписание</option>
+    </select>
+    <button id="kitchen-apply" type="button" style="background:#487648;color:white">Применить</button>
+  </div>
   <div id="connection" role="status"></div>
   <div id="alert">
     <span id="alert-text">🔔 Новый заказ — примите его!</span>
@@ -324,6 +334,33 @@
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  let kitchenBusy=false, kitchenVersion=0;
+  async function kitchenControl(hours){
+    if(!authenticated||kitchenBusy)return;
+    const changing=hours!==undefined;
+    const button=byId('kitchen-apply'),msg=byId('kitchen-status');
+    if(changing&&hours&&!confirm('Разрешить приём и оплату заказов на '+hours+' ч с этого момента?'))return;
+    if(kitchenBusy)return;
+    const version=++kitchenVersion;
+    if(changing){kitchenBusy=true;button.disabled=true;msg.textContent='Сохраняем…'}
+    try{
+      const response=await fetch(changing?'/api/admin/kitchen':'/api/kitchen',changing?
+        {method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({hours}),signal:AbortSignal.timeout(8000)}:
+        {cache:'no-store',signal:AbortSignal.timeout(8000)});
+      if(!response.ok)throw Error();
+      const state=await response.json();
+      if(typeof state.open!=='boolean')throw Error();
+      if(version!==kitchenVersion||!authenticated)return;
+      const end=new Date(state.openUntil).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'});
+      msg.textContent=state.openUntil?'Открыто вручную до '+end+' МСК · затем по расписанию':
+          (state.open?'Открыто':'Закрыто')+' · автоматически с 10:00 до 22:00 МСК';
+      if(changing)byId('kitchen-duration').value=state.openUntil?'0':'1';
+    }catch{
+      if(version===kitchenVersion)msg.textContent=changing?'Не удалось подтвердить изменение. Обновите страницу.':'Нет данных о режиме кухни';
+    }finally{if(changing){kitchenBusy=false;button.disabled=false}}
+  }
+  byId('kitchen-apply').onclick=()=>kitchenControl(Number(byId('kitchen-duration').value));
+  setInterval(()=>{if(authenticated&&!document.hidden)kitchenControl()},30000);
   // Не используем общий localStorage.adminKey, который очищает витрина.
   // Хранилище принадлежит этому браузеру и домену. Для общего компьютера снимите галочку.
   async function record(action, value) {
@@ -1110,7 +1147,7 @@
       if (!hadWaiting && orders.some(o=>o.status==='оплачен')) currentTab='new';
       renderAll();
       if (first) {
-        loadMenu(); loadCourierCfg(); loadChat();
+        loadMenu(); loadCourierCfg(); loadChat(); kitchenControl();
         if (!remembered && byId('remember').checked) {
           try { await rememberLogin(requestedKey); remembered = true; }
           catch { byId('connection').textContent='Браузер запретил сохранить вход. Заказы доступны в этой вкладке.'; }
