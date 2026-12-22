@@ -924,7 +924,16 @@ function renderDeliveryBar() {
   box.querySelectorAll('[data-info]').forEach((b) => b.addEventListener('click', openDeliveryInfo));
 }
 
-/* Окно «Условия доставки» (без времени ожидания) */
+const deliveryDuration = '40–60 минут';
+function deliveryEstimate() {
+  return `<div class="delivery-estimate" style="display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 14px;border-radius:14px;background:var(--soft-bg);color:var(--ink);text-align:left;line-height:1.35">
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-dark)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+    <div><strong style="font-size:16px">Доставка за ${deliveryDuration}</strong>
+    <div style="font-size:13px;color:#60645d">Примерное время с учётом готовки</div></div>
+  </div>`;
+}
+
+/* Окно «Условия доставки» */
 function openDeliveryInfo() {
   const sub = cartTotal();
   const addr = document.getElementById('address').value.trim();
@@ -942,6 +951,7 @@ function openDeliveryInfo() {
     ${head}
     <h3 class="info-addr">${addr ? addr.replace(/[<>&]/g, '') : 'Условия доставки'}</h3>
     ${addr ? '' : '<div class="info-note">Точная цена зависит от адреса — выберите его на карте при оформлении.</div>'}
+    ${deliveryEstimate()}
     <div class="info-rows">${rows.join('')}</div>
     <button type="button" class="info-ok" id="info-ok">Понятно</button>
   `;
@@ -1060,6 +1070,7 @@ function renderCartLines() {
     cart = {};
     renderCartWidgets();
   };
+  container.insertAdjacentHTML('beforeend', deliveryEstimate());
   container.appendChild(header);
 
   for (const groupKeys of groups.values()) {
@@ -1845,10 +1856,27 @@ function kitchenHours(now = Date.now() + clockOffset) {
   if (hour >= 22) return { open:false, text:'Откроемся завтра в 10:00' };
   return { open:true, text:'Принимаем заказы до 22:00' };
 }
+// Срок доставки и условия доступны до добавления первого блюда.
+const deliveryBanner = document.getElementById('hours-banner');
+deliveryBanner.classList.remove('hours-banner');
+deliveryBanner.style.cssText = 'max-width:1100px;margin:12px auto 0;padding:0 clamp(12px,2vw,20px)';
+deliveryBanner.innerHTML = `
+  <button type="button" aria-controls="info-modal" style="width:100%;display:flex;align-items:center;gap:clamp(10px,2vw,16px);padding:13px clamp(12px,2vw,20px);background:#edf4e9;border:0;border-radius:16px;text-align:left;font:inherit;color:var(--brand-dark);cursor:pointer">
+    <span style="display:grid;place-items:center;flex:none;width:clamp(36px,10vw,46px);aspect-ratio:1;border-radius:50%;background:var(--accent);color:white">
+      <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+    </span>
+    <span style="flex:1;line-height:1.25">
+      <strong style="display:block;font-size:clamp(16px,4.7vw,23px);font-weight:800;letter-spacing:-.025em">Доставка ${deliveryDuration}</strong>
+      <span data-hours style="display:block;margin-top:3px;font-size:clamp(13px,3.5vw,15px);color:#445c42"></span>
+    </span>
+    <span style="font-size:clamp(0px,calc(100vw - 510px),15px);font-weight:600;color:var(--accent-dark)">Условия доставки</span>
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l6 6-6 6"/></svg>
+  </button>`;
+deliveryBanner.querySelector('button').addEventListener('click', openDeliveryInfo);
 function checkWorkingHours() {
   const now = Date.now() + clockOffset;
-  const banner = document.getElementById('hours-banner');
-  banner.textContent = kitchenHours(now).text;
+  const banner = deliveryBanner;
+  banner.querySelector('[data-hours]').textContent = kitchenHours(now).text;
   banner.hidden = false;
   renderTotals();
   clearTimeout(hoursTimer);
