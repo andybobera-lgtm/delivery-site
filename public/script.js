@@ -49,14 +49,12 @@
 // Обновляем текущую страницу, сохраняя корзину и раздел меню.
 const brandLink = document.querySelector('.site-header .brand');
 if (brandLink) {
-  brandLink.href = location.pathname + location.search;
-  brandLink.addEventListener('click', e => {
-    if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    history.scrollRestoration = 'manual';
-    history.replaceState(history.state,'',location.pathname+location.search);
-    window.scrollTo({top:0,left:0,behavior:'instant'});
-    location.reload();
+  brandLink.href='/';
+  brandLink.setAttribute('aria-label','Дачная Беседка — на главную');
+  brandLink.addEventListener('click',e=>{
+    if(e.button||e.ctrlKey||e.shiftKey||e.altKey||e.metaKey)return;
+    history.scrollRestoration='manual';
+    if(location.pathname==='/')window.scrollTo({top:0,behavior:'instant'});
   });
 }
 
@@ -201,11 +199,11 @@ function renderCategoryNav(){
   const categories=[...new Set(products.map(p=>p.category||'Меню'))];
   const nav=byId('category-nav'), list=byId('mobile-menu-list'), more=byId('mobile-menu-btn');
   nav.replaceChildren();list.replaceChildren();
-  more.textContent='•••';
+  more.innerHTML='<span class="wide-more">•••</span><span class="small-more">☰ Меню</span>';
   more.setAttribute('aria-label','Все разделы меню');
   more.setAttribute('aria-controls','mobile-menu-drawer');
   more.setAttribute('aria-expanded','false');
-  nav.after(more);
+  nav.before(more);
   const links=[...document.querySelectorAll('.footer-menu a[href*="/menu/"],.cat-more nav a[href*="/menu/"]')];
   const urls=['akcii-i-nabory','shashlyk','hinkal','chudu','pizza','kurze','uzbekskie-blyuda','vypechka','supy','salaty','deserty','sousy','napitki'];
   const only=window.ONLY_CATEGORY;
@@ -978,7 +976,7 @@ function renderTotals() {
   const subEl = document.getElementById('cart-sub');
   if (subEl) {
     subEl.innerHTML = sub === 0 ? '' :
-      `<span>Товары ${money(sub)}</span><span>Доставка ${deliveryZone ? (fee === 0 ? 'бесплатно' : money(fee)) : 'по адресу'}</span>`;
+      `<span>Сумма корзины <b>${money(sub)}</b></span><span>Доставка ${deliveryDuration.replace(/^Доставка /i,"")} <b>${deliveryZone ? (fee === 0 ? 'бесплатно' : money(fee)) : 'по адресу'}</b></span>`;
   }
   document.getElementById('cart-total').textContent = (deliveryZone || sub === 0 ? '' : 'от ') + money(sub + fee);
   const btn = document.getElementById('checkout-submit');
@@ -1003,7 +1001,7 @@ function renderTotals() {
     }
     const belowMin = sub < minimum;
     btn.disabled=!sub||!!byId('checkout-form').dataset.sending;
-    btn.textContent=!sub?'Корзина пуста':belowMin?(picksAvailable?'Подобрать на '+money(minimum-sub):'Открыть меню'):'Перейти к оплате';
+    btn.textContent=!sub?'Корзина пуста':belowMin?(picksAvailable?'Подобрать на '+money(minimum-sub):'Открыть меню'):(paymentChoice==='sbp'?'Оплатить СБП':paymentChoice==='sberbank'?'Оплатить SberPay':paymentChoice==='bank_card'?'Оплатить картой':'Оплатить');
 
   }
 }
@@ -1180,7 +1178,7 @@ function recommendations(sub,zone){
     sub<zone.freeFrom && zone.freeFrom-sub<=500?'free':
     sub<giftFrom && giftFrom-sub<=500?'gift':'pair';
   const gap=target==='min'?zone.minimum-sub:target==='free'?zone.freeFrom-sub:target==='gift'?giftFrom-sub:0;
-  if(!zone)return {target,gap,selected:[]};
+  
   const quick={'napitok-mors':'mors','napitok-kompot':'kompot','napitok-cola':'cola',
     'sous-adjika':'adjika','sous-slivochny-chesnok':'garlic','sous-smetana':'cream',
     'salat-ovoshnoy':'vegetables','salat-grechesky':'greek','salat-baklazhany':'aubergine',
@@ -1216,7 +1214,7 @@ function recommendations(sub,zone){
     if(tags.includes('mors') && tags.includes('kompot'))score-=5;
     if(tags.includes('aubergine') && tags.includes('mors'))score-=6;
     if(tags.includes('vegetables') && tags.includes('pahlava'))score-=6;
-    candidates.push({parts,total,types,score,final:sub+total+feeFor(zone,sub+total)});
+    candidates.push({parts,total,types,score,final:sub+total+(zone?feeFor(zone,sub+total):0)});
   }
   options.forEach((a,i)=>{
     consider([a]);
@@ -1259,21 +1257,29 @@ function renderUpsell(){
   impressionObserver?.disconnect();
   container.replaceChildren();
   picksAvailable=false;
-  if(!sub||!deliveryZone)return;
-  const {target,gap,selected}=recommendations(sub,deliveryZone);
+  if(!sub)return;
+  let {target,gap,selected}=recommendations(sub,deliveryZone);
   picksAvailable=!!selected.length;
-  if(!picksAvailable && target!=='min')return;
+  if(!picksAvailable && target!=='min'){
+    const other=recommendations(sub,null);selected.push(...other.selected);picksAvailable=!!selected.length;
+    if(!picksAvailable){container.innerHTML='<h3 class="cart-upsell-title">Добавить ещё</h3>';return}
+    target='pair';
+  }
   const title=document.createElement('h3');
   title.className='cart-upsell-title';
   title.textContent=target==='min'?`До минимального заказа ещё ${money(gap)}`:
     target==='free'?`Ещё ${money(gap)} до бесплатной доставки`:
-    target==='gift'?`Ещё ${money(gap)} до чуду в подарок`:'К вашему заказу';
+    target==='gift'?`Ещё ${money(gap)} до чуду в подарок`:'Добавить ещё';
+  if(title.textContent!=='Добавить ещё'){
+    const heading=document.createElement('h3');heading.textContent='Добавить ещё';
+    heading.className='cart-upsell-title';container.append(heading);title.className='extra-tip';
+  }
   container.append(title);
   if(!picksAvailable)return;
   const row=document.createElement('div');
   row.className='cart-upsell-row';row.id='cart-upsell-row';
   container.append(row);
-  const signature=[deliveryZone.id,target,sub,...selected.map(x=>x.parts.map(o=>o.p.id).join('+'))].join('|');
+  const signature=[deliveryZone?.id,target,sub,...selected.map(x=>x.parts.map(o=>o.p.id).join('+'))].join('|');
   for(const {parts,total,final} of selected){
     const card=document.createElement('button');
     card.type='button';card.className='upsell-card';
@@ -1295,10 +1301,10 @@ function renderUpsell(){
     }
     card.innerHTML=`<div class="upsell-name">${safeText(name)}</div>
       ${benefit?`<div class="upsell-benefit">${benefit}</div>`:''}
-      <div class="new-total">Итого ${money(final)}</div>
+      <div class="new-total">${deliveryZone?"Итого":"За блюда"} ${money(final)}</div>
       <div class="upsell-price">${money(total)} <b aria-hidden="true">+</b></div>`;
     card.prepend(photos);
-    card.setAttribute('aria-label',`Добавить ${name} за ${money(total)}. Итого ${money(final)}. ${benefit}`);
+    card.setAttribute('aria-label',`Добавить ${name} за ${money(total)}. ${deliveryZone?"Итого":"За блюда"} ${money(final)}. ${benefit}`);
     card.onclick=()=>{
       if(!card.isConnected)return;
       trackAction('recommendation_added',target);
@@ -1355,6 +1361,7 @@ function openCart() {
   trackAction('cart_open');impressionKey='';
   byId('cart-drawer').inert=false;
   byId('cart-drawer').setAttribute('aria-hidden','false');
+  loadMethods();
   refreshProducts();
   renderUpsell();
   byId('cart-close').focus({preventScroll:true});
@@ -1404,7 +1411,7 @@ sheet.innerHTML=`<h3>Детали для курьера</h3>
     <div class="fields"></div>
     <textarea maxlength="300" aria-label="Комментарий курьеру" placeholder="Комментарий курьеру"></textarea>
     <div class="handoff-error" role="alert"></div>`;
-byId('checkout-form').before(sheet);
+byId('address-modal').querySelector('.picker-body').append(sheet);
 const courierNote = sheet.querySelector('textarea');
 let mode, drafts;
 function chooseMode(key) {
@@ -1450,10 +1457,9 @@ function resetHandoff(){
   drafts=details?{[details.key]:details}:{};
   mode=null;
   chooseMode(details?.key||'flat');
-  saveHandoff();
 }
-sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{chooseMode(b.dataset.mode);saveHandoff()});
-sheet.addEventListener('input',saveHandoff);
+sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{chooseMode(b.dataset.mode)});
+
 
 function formatHandoff(street, choice){
   const {key,values}=choice;
@@ -1474,7 +1480,47 @@ byId('addr-flat').closest('.address-grid').remove();
 byId('addr-comment').remove();
 streetInput.nextElementSibling.textContent='Проверим, доставляем ли мы к вам и сколько это стоит.';
 byId('addr-save').textContent='Сохранить адрес';
-byId('promo-open').hidden=true;
+byId('promo-open').hidden=false;
+const paymentBox=document.createElement('fieldset');
+paymentBox.id='pay-options';
+paymentBox.innerHTML='<legend>Способ оплаты</legend><div></div><small>Выбор способа на странице ЮKassa</small>';
+const payLabels={sbp:'СБП',bank_card:'Картой',sberbank:'SberPay',auto:'Другой'};
+let paymentChoice='auto',payLoading=false,loadedAt=0;
+const payIcons={
+ sbp:'<path fill="#612c96" d="M3 2v20l8-10Z"/><path fill="#0c91bd" d="m3 2 10 5-2 5Z"/><path fill="#ea5d25" d="m11 12 2-5 9 5Z"/><path fill="#65a934" d="m3 22 8-10h11Z"/>',
+ bank_card:'<rect x="1" y="4" width="22" height="16" rx="3" fill="#435e52"/><path stroke="white" stroke-width="2" d="M1 9h22M5 16h5"/>',
+ sberbank:'<circle cx="12" cy="12" r="11" fill="#149844"/><path stroke="white" stroke-width="2" fill="none" d="m5 10 6 5 10-9"/>',
+ auto:'<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>'};
+async function loadMethods(){
+  if(payLoading||Date.now()-loadedAt<300000)return;
+  payLoading=true;
+  try{
+    const res=await fetch('/api/payment-methods',{cache:'no-store'});
+    if(!res.ok)return;
+    const {methods}=await res.json();
+    if(!Array.isArray(methods))return;
+    const codes=['sbp','bank_card','sberbank'].filter(m=>methods.includes(m));
+    if(!codes.length)return;
+    if(!loadedAt||!codes.includes(paymentChoice)&&paymentChoice!=='auto')paymentChoice=codes[0];
+    loadedAt=Date.now();
+    paymentBox.querySelector('small').hidden=true;
+    paymentBox.querySelector('div').innerHTML=[...codes,'auto'].map(code=>
+      '<label><input type="radio" name="pay-type" value="'+code+'" '+(code===paymentChoice?'checked':'')+'><svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">'+payIcons[code]+'</svg>'+payLabels[code]+'</label>').join('');
+    renderTotals();
+  }catch{}finally{payLoading=false}
+}
+paymentBox.onchange=e=>{paymentChoice=e.target.value;renderTotals()};
+const checkout=byId('checkout-form');
+const extraComment=document.createElement('details');
+extraComment.className='order-note';
+extraComment.innerHTML='<summary>Комментарий к заказу</summary>';
+extraComment.append(byId('comment'));
+checkout.before(extraComment);
+const block=document.createElement('div');
+block.id='billing';
+block.append(paymentBox,byId('promo-open'),byId('cart-sub'));
+checkout.querySelector('.agree').before(block);
+document.querySelector('.cart-total-row span').textContent='К оплате';
 
 const courierIcon=`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="14" cy="4" r="2"/><path d="m8 13 3-5 3 1 2 4h4m-7-4-2 6 4 3v4M10 15l-2 4-4 2M4 6h4v6H3z"/></svg>`;
 function addressRow(id){
@@ -1504,7 +1550,7 @@ function refreshLocation(){
     btn.disabled=!zones.length;
     btn.querySelector('span').textContent=building||'Указать адрес доставки';
   }
-  sheet.hidden=!building;
+  sheet.hidden=false;
 }
 
 function selectBuilding(street,coords){
@@ -1533,7 +1579,7 @@ function restoreBuilding(){
     const full=formatHandoff(street,choice);
     if(full.length>300)return;
     details=choice;
-    resetHandoff();
+    resetHandoff();saveHandoff();
   }catch{}
 }
 const mapState=document.createElement('div');
@@ -1733,7 +1779,9 @@ function showZone(zone) {
 
 function openAddressModal(e){
   if(!zones.length)return;
+  resetHandoff();sheet.hidden=false;
   beginDialog('address',e?.currentTarget);
+  sheet.querySelector('.handoff-error').textContent='';
   cancelLookup();
   streetInput.value=building;
   waitForMap();
@@ -1839,7 +1887,11 @@ document.getElementById('addr-save').addEventListener('click', () => {
   if(!street || street.length>150 || !markerPicked || !addressMarkerRef)return;
   const point=roundCoords(addressMarkerRef.geometry.getCoordinates());
   if(!zoneOf(point)){showZone(null);return}
+  const choice={key:mode,values:Array.from(sheet.querySelectorAll('input'),i=>i.value.trim()),note:courierNote.value.trim()};
+  const full=formatHandoff(street,choice);
+  if(full.length>300){sheet.querySelector('.handoff-error').textContent='Сократите адрес на '+(full.length-300)+' симв.';return}
   selectBuilding(street,point);
+  details=choice;resetHandoff();saveHandoff();
   closeAddressModal();
   renderCartWidgets();
   trackAction('zone_result',deliveryZone.id);
@@ -1884,7 +1936,6 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     return;
   }
 
-  saveHandoff();
   if(byId('address').value.length>300){
     sheet.scrollIntoView({block:'center'});trackAction('checkout_error','address');return;
   }
@@ -1925,7 +1976,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     const res = await fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items, customer, geo: deliveryGeo, cutleryCount, expectedTotal:cartTotal()+deliveryCost(), consentPd: document.getElementById('agree-pd').checked }),
+      body: JSON.stringify({ items, customer, paymentMethod:paymentChoice, geo: deliveryGeo, cutleryCount, expectedTotal:cartTotal()+deliveryCost(), consentPd: document.getElementById('agree-pd').checked }),
     });
     const data = await res.json();
 
@@ -2008,9 +2059,7 @@ const mobileBar=document.createElement('div');
 mobileBar.id='order-dock';
 const floatingCart=byId('cart-fab');
 floatingCart.before(mobileBar);
-mobileBar.innerHTML='<button type="button" class="dock-menu">☰ Меню</button>';
 mobileBar.append(floatingCart);
-mobileBar.firstElementChild.onclick=openMobileMenu;
 const chatAction=()=>{
   const btn=byId('dbchat-btn');
   if(btn)btn.title='Чат с оператором';
