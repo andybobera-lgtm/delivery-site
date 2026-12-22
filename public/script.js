@@ -1043,8 +1043,15 @@ function renderCartWidgets() {
   }
 
   if(document.body.classList.contains('cart-open')){
+    const scroller=document.querySelector('.cart-scroll');
+    const anchor=byId('cart-upsell');
+    const top=anchor.getBoundingClientRect().top;
+    const visible=top<scroller.getBoundingClientRect().bottom && anchor.childElementCount>0;
+    const offset=scroller.scrollTop;
+    const before=anchor.offsetTop;
     renderCartLines();
     renderUpsell();
+    if(visible && offset>0 && anchor.childElementCount)scroller.scrollTop=offset+anchor.offsetTop-before;
   }
   renderTotals();
   refreshChangedCards();
@@ -1153,7 +1160,7 @@ function renderCartLines() {
         <div class="cart-line-thumb" style="${t.style}">${t.text}</div>
         <div class="cart-line-info">
           <span class="cart-line-name">${safeText(gp.name)}</span>
-          <span class="gift-badge">🎁 В подарок</span>
+          <span class="gift-badge">Чуду в подарок уже в корзине</span>
         </div>
         <div class="cart-line-side"><span class="cart-line-price gift-free">0 ₽</span></div>`;
       container.appendChild(g);
@@ -1164,102 +1171,142 @@ function renderCartLines() {
 }
 
 // Группы дополнений указаны в порядке предпочтения. Цены и наличие — из текущего меню.
-const pairings = {
-  grill:['salad','drink','sauce','grilled'],lula:['drink','sauce','salad'],
-  hinkal:['drink','dessert'],chudu:['drink','dessert'],
-  bread:['drink','vegetables','salad','pahlava','dessert'],
-  pizza:['drink','garlic','dessert'],plov:['vegetables','drink','pahlava'],
-  manty: ['cream','adjika','drink','salad'],
-  kurze: ['cream','drink','salad','dessert'],
-  lagman: ['drink','vegetables','dessert'],
-  soup: ['greens','drink','salad'],
-  meatSet: ['drink','salad'],
-  chuduSet: ['drink','dessert'],
-  salad: ['hot','drink'],
-  dessert: ['drink','dessert'],
-  other: ['drink','salad']
-};
-function mealKind(p) {
-  if (p.id.startsWith('set-')) return 'meatSet';
-  if (p.id.startsWith('combo-chudu')) return 'chuduSet';
-  if (p.id.startsWith('lyulya-')) return 'lula';
-  if (p.id.startsWith('lagman-')) return 'lagman';
-  if (p.id.startsWith('manty-')) return 'manty';
-  if (p.id.startsWith('plov-')) return 'plov';
-  return ({'Неаполитанская пицца':'pizza', 'Выпечка':'bread','Курзе':'kurze',
-    'Супы':'soup','Шашлык':'grill','Хинкал':'hinkal','Чуду':'chudu',
-    'Салаты':'salad','Десерты':'dessert','Напитки':'drink','Соусы':'sauce'})[p.category] || 'other';
-}
 
-function recommendations(sub,zone){
-  const count=p=>totalQtyForProduct(p.id);
-  const ordered=products.filter(p=>count(p));
-  const mains=ordered.filter(p=>!['salad','drink','sauce','dessert'].includes(mealKind(p)));
-  const meals=mains.length?mains:ordered;
-  const portions={'set-meat-2':2,'set-assorti-4':4,'set-meat-6':6,'combo-chudu-big':4,'combo-chudu-two':2};
-  const guests=meals.reduce((sum,p)=>sum+count(p)*(portions[p.id]||1),0);
-  const kinds=new Set(meals.map(mealKind));
-  const already=type=>ordered.filter(p=>mealKind(p)===type).reduce((n,p)=>n+count(p),0);
-  const pref=meals.map(p=>pairings[mealKind(p)]||pairings.other);
-  const target=!zone?'address':sub<zone.minimum?'min':
-    sub<zone.freeFrom && zone.freeFrom-sub<=500?'free':
-    sub<giftFrom && giftFrom-sub<=500?'gift':'pair';
-  const gap=target==='min'?zone.minimum-sub:target==='free'?zone.freeFrom-sub:target==='gift'?giftFrom-sub:0;
-  
-  const quick={'napitok-mors':'mors','napitok-kompot':'kompot','napitok-cola':'cola',
-    'sous-adjika':'adjika','sous-slivochny-chesnok':'garlic','sous-smetana':'cream',
-    'salat-ovoshnoy':'vegetables','salat-grechesky':'greek','salat-baklazhany':'aubergine',
-    'veggie-grill':'grilled','pahlava':'pahlava'};
-  const options=[];
-  for(const p of products){
-    if(p.stop||count(p)||(p.type && p.type!=='simple')||!(p.price>0)||!Number.isFinite(p.price)||p.id===giftProductId)continue;
-    const type=mealKind(p),tag=quick[p.id]||'';
-    const rank=Math.min(...pref.map(list=>list.findIndex(x=>x===tag||x===type)).filter(i=>i>=0));
-    if(!Number.isFinite(rank))continue;
-    if(type==='sauce' && mains.some(x=>/соус|аджик/i.test(x.description||'')||mealKind(x)==='meatSet'))continue;
-    if(tag==='grilled' && mains.some(x=>x.id==='koreika-lamb'))continue;
-    if(already(type)>=guests)continue;
-    options.push({p,type,tag,rank});
-  }
-  const candidates=[];
-  function consider(parts){
-    const total=parts.reduce((sum,o)=>sum+o.p.price,0);
-    if(total<gap || Object.keys(cart).length+new Set(parts.map(o=>o.p.id)).size>40)return;
-    const types=parts.map(o=>o.type).sort().join('+');
-    const tags=parts.map(o=>o.tag);
-    const group=kinds.has('meatSet')||kinds.has('chuduSet');
-    if(parts.length===2){
-      if(!gap && (!group||types!=='drink+drink'))return;
-      if(gap && parts.some(o=>o.p.price>=gap))return;
-      if(types==='drink+drink'){
-        if(!group && parts[0].p===parts[1].p)return;
-        if(!gap && already('drink')+2>guests)return;
-      }else if(parts[0].type===parts[1].type||types.includes('sauce'))return;
-    }
-    let score=parts.reduce((n,o)=>n+o.rank,0)+parts.length*2;
-    if(group && !gap && types==='drink+drink')score-=15;
-    if(tags.includes('mors') && tags.includes('kompot'))score-=5;
-    if(tags.includes('aubergine') && tags.includes('mors'))score-=6;
-    if(tags.includes('vegetables') && tags.includes('pahlava'))score-=6;
-    candidates.push({parts,total,types,score,final:sub+total+(zone?feeFor(zone,sub+total):0)});
-  }
-  options.forEach((a,i)=>{
-    consider([a]);
-    for(let j=i;j<options.length;j++)consider([a,options[j]]);
+const pairings={
+  grill:['sauce','drink','grilled','salad','chudu','dessert'],
+  lula:['drink','sauce','salad','grilled','dessert'],
+  lamb:['grilled','sauce','drink','salad','dessert'],
+  hinkal:['drink','salad','chudu','dessert'],
+  kurze:['drink','sauce','salad','dessert'],
+  chudu:['drink','salad','dessert'],bread:['drink','salad','dessert'],
+  pizza:['drink','sauce','dessert','salad'],
+  plov:['salad','drink','dessert'],manty:['sauce','drink','salad','dessert'],
+  soup:['bread','drink','salad'],meatSet:['drink','salad','dessert'],
+  chuduSet:['drink','salad','dessert'],
+  salad:['main','drink','grilled'],drink:['main','grilled','dessert','salad'],
+  dessert:['drink','salad','main'],sauce:['main','grilled','drink'],
+  other:['drink','salad','dessert','grilled']
+};
+function mealKind(p){
+  if(p.id==='veggie-grill')return 'grilled';
+  if(p.id==='koreika-lamb')return 'lamb';
+  if(p.id.startsWith('set-'))return 'meatSet';
+  if(p.id.startsWith('combo-chudu'))return 'chuduSet';
+  if(p.id.startsWith('lyulya-'))return 'lula';
+  if(/^(lagman|shurpa)/.test(p.id))return 'soup';
+  if(p.id.startsWith('manty-'))return 'manty';
+  if(p.id.startsWith('plov-'))return 'plov';
+  return ({'Неаполитанская пицца':'pizza','Выпечка':'bread','Курзе':'kurze',
+    'Супы':'soup','Шашлык':'grill','Хинкал':'hinkal','Чуду':'chudu','Закуски':'grilled',
+    'Салаты':'salad','Десерты':'dessert','Напитки':'drink','Соусы':'sauce'})[p.category]||'other';
+}
+function extraGoal(sub,zone){
+  if(!zone)return {target:'address',gap:0};
+  if(sub<zone.minimum)return {target:'min',gap:zone.minimum-sub};
+  if(sub<zone.freeFrom && zone.freeFrom-sub<=500)return {target:'free',gap:zone.freeFrom-sub};
+  if(sub<giftFrom && giftFrom-sub<=500)return {target:'gift',gap:giftFrom-sub};
+  return {target:'pair',gap:0};
+}
+function extraOptions(){
+  if(Object.keys(cart).length>=40)return [];
+  const exclude=new Set(Object.values(cart).map(l=>l.productId));
+  exclude.add(giftProductId);
+  return products.filter(p=>{
+    if(!p?.id||exclude.has(p.id)||p.stop||p.type&&p.type!=='simple'||!Number.isFinite(p.price)||p.price<=0||p.id.startsWith('set-'))return false;
+    exclude.add(p.id);return true;
   });
-  candidates.sort((a,b)=>(gap?a.total-b.total:0)||a.score-b.score||a.total-b.total);
-  const selected=[],seen=new Set(),used=new Set();
-  for(const pick of candidates){
-    if(seen.has(pick.types)||pick.parts.some(o=>used.has(o.p.id)))continue;
-    if(gap && selected.length && pick.total>Math.max(gap+180,selected[0].total+120))continue;
-    selected.push(pick);seen.add(pick.types);pick.parts.forEach(o=>used.add(o.p.id));
-    if(selected.length===4)break;
+}
+function recommendations(sub,zone,options=extraOptions()){
+  const {target,gap}=extraGoal(sub,zone);
+  const counts=new Map();
+  for(const l of Object.values(cart))counts.set(l.productId,(counts.get(l.productId)||0)+l.qty);
+  const ordered=products.filter(p=>counts.has(p.id));
+  const sides=['drink','dessert','salad','sauce','grilled'];
+  const mains=ordered.filter(p=>!sides.includes(mealKind(p)));
+  const meals=mains.length?mains:ordered;
+  const kinds=new Set(meals.map(mealKind));
+  const portions={'set-meat-2':2,'set-assorti-4':4,'set-meat-6':6,'combo-chudu-big':4,'combo-chudu-two':2};
+  const guests=Math.max(1,meals.reduce((n,p)=>n+counts.get(p.id)*(portions[p.id]||1),0));
+  const amount=type=>ordered.reduce((n,p)=>n+(mealKind(p)===type?counts.get(p.id):0),0);
+  const group=kinds.has('meatSet')||kinds.has('chuduSet');
+  const included=mains.some(p=>/соус|аджик/i.test(p.description||'')||mealKind(p)==='meatSet');
+  const fullDrink=amount('drink')>=guests;
+  const preferred=Array.from(kinds,k=>pairings[k]||pairings.other);
+  const boosts=gap<=100?['sauce','drink']:gap<=200?['drink','sauce']:gap<=350?['drink','dessert','salad']:
+    gap<=500?['salad','dessert','grilled','bread']:gap<=700?['salad','grilled','drink']:['main','grilled','salad'];
+  const all=options.map(p=>{
+    const type=mealKind(p);
+    const main=!sides.includes(type);
+    const scores=preferred.map(list=>list.findIndex(x=>x===type||main&&x==='main')).filter(r=>r>=0);
+    const fit=scores.length>0;
+    let rank=fit?Math.min(...scores)*10-(scores.length-1)*4:60+(main?20:sides.indexOf(type));
+    if(p.id==='salat-ovoshnoy'||p.id==='pahlava'&&kinds.has('plov')||p.id==='sous-slivochny-chesnok'&&kinds.has('pizza'))rank-=3;
+    if(type==='drink'&&p.id==='napitok-saperavi')rank-=2;
+    if(type==='sauce'&&p.id==='sous-bbq'&&kinds.has('grill'))rank-=3;
+    if(type==='drink'&&kinds.has('grill')&&kinds.has('lula'))rank-=8;
+    if(type==='dessert'&&kinds.has('hinkal')&&kinds.has('chudu'))rank=5;
+    const surplus=type==='drink'?fullDrink:type==='sauce'?included||amount(type)>0:!main&&amount(type)>0;
+    if(surplus)rank+=100;
+    if(gap&&boosts.includes(main?'main':type))rank-=5;
+    const avoid=main&&(kinds.has(type)||type==='bread'&&(kinds.has('chudu')||kinds.has('pizza'))||type==='chudu'&&(kinds.has('bread')||kinds.has('pizza')));
+    return {p,type,rank,main,eligible:!avoid&&!surplus&&(fit||!main||gap>500),avoid};
+  });
+  const candidates=[];
+  function offer(a,b){
+    const total=a.p.price+(b?.p.price||0);
+    const bothDrinks=b&&a.type==='drink'&&b.type==='drink';
+    const parts=b?[a,b]:[a];
+    let score=b?(a.rank+b.rank)/2+4:a.rank;
+    if(bothDrinks){
+      if(group&&guests-amount('drink')>=2)score-=20;
+      if(a.p.id==='napitok-mors'&&b.p.id==='napitok-kompot'||a===b&&a.p.id==='napitok-saperavi')score-=8;
+    }
+    const closes=gap>0&&total>=gap&&a.eligible&&(!b||b.eligible);
+    candidates.push({parts,total,score,closes,final:sub+total+(zone?feeFor(zone,sub+total):0)});
   }
-  if(selected.length===1){
-    const alt=candidates.find(p=>!seen.has(p.types)&&p.parts.every(o=>!used.has(o.p.id))) || candidates.find(p=>p.parts.every(o=>!used.has(o.p.id))&&(!gap||p.total<=selected[0].total+100));
-    if(alt)selected.push(alt);
+  const slots=40-Object.keys(cart).length;
+  for(let i=0;i<all.length;i++){
+    const a=all[i];offer(a);
+    if(!a.eligible||(!gap&&!group)||gap&&a.p.price>=gap)continue;
+    for(let j=i;j<all.length;j++){
+      const b=all[j];
+      if(!b.eligible||a!==b&&slots<2)continue;
+      const drinks=a.type==='drink'&&b.type==='drink';
+      if(drinks){
+        if(!gap&&guests-amount('drink')<2)continue;
+      }else if(!gap||a.type===b.type||a.main&&b.main||a.type==='sauce'||b.type==='sauce')continue;
+      if(gap&&(b.p.price>=gap||a.p.price+b.p.price<gap))continue;
+      offer(a,b);
+    }
   }
-  return {target,gap,selected};
+  candidates.sort((a,b)=>Number(b.closes)-Number(a.closes)||(a.closes?a.total-b.total:0)||a.score-b.score||a.total-b.total);
+  const selected=[],used=new Set(),shown=new Map();
+  // Сначала разнообразные сочетания, затем заполняем оставшиеся места одиночными блюдами.
+  for(const limit of [1,2,8]){
+    for(const c of candidates){
+      if(selected.length===8)break;
+      if(c.parts.some(o=>used.has(o.p.id)))continue;
+      if(c.parts.length>1&&selected.length>=3)continue;
+      if(limit<8 && c.parts.some(o=>o.avoid||o.rank>=90||o.main&&!o.eligible))continue;
+      if(limit===1&&!c.closes&&c.parts.some(o=>o.rank>=60))continue;
+      const types=[...new Set(c.parts.map(o=>o.type))];
+      const drinkPair=c.closes&&types.length===1&&types[0]==='drink'&&c.parts.length===2;
+      if(types.some(t=>(shown.get(t)||0)>=(drinkPair?Math.max(limit,2):limit)))continue;
+      selected.push(c);
+      c.parts.forEach(o=>used.add(o.p.id));
+      types.forEach(t=>shown.set(t,(shown.get(t)||0)+1));
+    }
+  }
+  const kind=kinds.size===1?[...kinds][0]:'other';
+  const dish=({pizza:'пицце',grill:'шашлыку',hinkal:'хинкалу',chudu:'чуду',chuduSet:'чуду',bread:'хачапури'})[kind]||'заказу';
+  if(gap)selected.sort((a,b)=>Number(b.closes)-Number(a.closes)||(a.closes?a.total-b.total:0));
+  // Не отдаём весь первый экран разным вкусам одного напитка.
+  if(selected.length>2 && selected[0].parts.length===1){
+    const type=selected[0].parts[0].type;
+    const different=selected.findIndex(c=>c.closes===selected[0].closes&&c.parts.some(o=>o.type!==type));
+    if(different>1)selected.splice(1,0,selected.splice(different,1)[0]);
+  }
+  return {target,gap,selected,dish};
 }
 
 // Каждое дополнение остаётся отдельной позицией заказа, цены проверяет сервер.
@@ -1278,74 +1325,83 @@ function addSuggestion(parts) {
 }
 
 
+
 let picksAvailable=false, impressionKey='', impressionObserver;
 function renderUpsell(){
   const container=byId('cart-upsell'),sub=cartTotal();
+  const oldLeft=byId('cart-upsell-row')?.scrollLeft||0;
   impressionObserver?.disconnect();
-  container.replaceChildren();
   picksAvailable=false;
-  if(!sub)return;
-  let {target,gap,selected}=recommendations(sub,deliveryZone);
-  picksAvailable=!!selected.length;
-  if(!picksAvailable && target!=='min'){
-    const other=recommendations(sub,null);selected.push(...other.selected);picksAvailable=!!selected.length;
-    if(!picksAvailable){container.innerHTML='<h3 class="cart-upsell-title">Добавить ещё</h3>';return}
-    target='pair';
-  }
-  const title=document.createElement('h3');
-  title.className='cart-upsell-title';
-  title.textContent=target==='min'?`До минимального заказа ещё ${money(gap)}`:
-    target==='free'?`Ещё ${money(gap)} до бесплатной доставки`:
-    target==='gift'?`Ещё ${money(gap)} до чуду в подарок`:'Добавить ещё';
-  if(title.textContent!=='Добавить ещё'){
-    const heading=document.createElement('h3');heading.textContent='Добавить ещё';
-    heading.className='cart-upsell-title';container.append(heading);title.className='extra-tip';
-  }
-  container.append(title);
-  if(!picksAvailable)return;
-  const row=document.createElement('div');
-  row.className='cart-upsell-row';row.id='cart-upsell-row';
-  container.append(row);
-  const signature=[deliveryZone?.id,target,sub,...selected.map(x=>x.parts.map(o=>o.p.id).join('+'))].join('|');
-  for(const {parts,total,final} of selected){
-    const card=document.createElement('button');
-    card.type='button';card.className='upsell-card';
-    const items=[...new Set(parts.map(o=>o.p))];
-    card.dataset.id=items.map(p=>p.id).join(',');
-    const name=items.map(p=>{
-      const qty=parts.filter(o=>o.p===p).length;
-      const title=items.length>1 || p.id==='salat-ovoshnoy' ? ({'napitok-mors':'Морс','napitok-kompot':'Компот','salat-ovoshnoy':'Овощной салат','tort-kapriz':'Дамский каприз'})[p.id] : '';
-      return (qty>1?qty+' × ':'')+(title||cardName(p));
-    }).join(' + ');
-    const delta=final-(sub+deliveryCost());
-    const benefit=target!=='free'?'':delta>0?(parts.length===1 && parts[0].type==='drink'?'С напитком итог вырастет на ':'Итог вырастет на ')+money(delta):delta===0?'Итог не изменится':'Итог ниже на '+money(-delta);
-    const photos=document.createElement('div');
-    photos.className='suggestion-photos';
-    for(const p of items){
-      const thumb=thumbStyleAndText(p),tile=document.createElement('div');
-      tile.className='upsell-thumb';tile.style.cssText=thumb.style;tile.textContent=thumb.text;
-      photos.append(tile);
+  if(!sub){container.replaceChildren();return}
+  try{
+    const options=extraOptions();
+    let result;
+    try{result=recommendations(sub,deliveryZone,options)}catch{}
+    if(!result?.selected?.length){
+      result={...extraGoal(sub,deliveryZone),dish:'заказу',selected:options.slice(0,8).map(p=>({
+        parts:[{p}],total:p.price,final:sub+p.price+(deliveryZone?feeFor(deliveryZone,sub+p.price):0)
+      }))};
     }
-    card.innerHTML=`<div class="upsell-name">${safeText(name)}</div>
-      ${benefit?`<div class="upsell-benefit">${benefit}</div>`:''}
-      <div class="new-total">${deliveryZone?"Итого":"За блюда"} ${money(final)}</div>
-      <div class="upsell-price">${money(total)} <b aria-hidden="true">+</b></div>`;
-    card.prepend(photos);
-    card.setAttribute('aria-label',`Добавить ${name} за ${money(total)}. ${deliveryZone?"Итого":"За блюда"} ${money(final)}. ${benefit}`);
-    card.onclick=()=>{
-      if(!card.isConnected)return;
-      trackAction('recommendation_added',target);
-      addSuggestion(parts);
-    };
-    row.append(card);
-  }
-  if('IntersectionObserver' in window){
-    impressionObserver=new IntersectionObserver(entries=>{
-      if(!entries.some(e=>e.isIntersecting&&e.target===row)||!row.isConnected||!document.body.classList.contains('cart-open')||signature===impressionKey)return;
-      if(trackAction('recommendation_view',target))impressionKey=signature;
-    },{root:document.querySelector('.cart-scroll'),threshold:0.2});
-    impressionObserver.observe(row);
-  }
+    const {target,gap,selected,dish}=result;
+    if(!selected.length){container.replaceChildren();return}
+    picksAvailable=selected.some(c=>c.total>=gap);
+    const header=document.createElement('div');
+    header.className='extra-header';
+    header.innerHTML='<h3 class="cart-upsell-title">Добавить ещё</h3>';
+    const row=document.createElement('div');
+    row.className='cart-upsell-row';row.id='cart-upsell-row';
+    row.setAttribute('aria-label','Дополнения к заказу');
+    row.setAttribute('role','group');
+    if(selected.length>3){
+      for(const dir of [-1,1]){
+        const arrow=document.createElement('button');
+        arrow.type='button';arrow.className='extra-arrow';
+        arrow.textContent=dir<0?'‹':'›';
+        arrow.setAttribute('aria-label',dir<0?'Назад':'Дальше');
+        arrow.onclick=()=>row.scrollBy({left:dir*(row.firstElementChild.offsetWidth+9)*2,behavior:'smooth'});
+        header.append(arrow);
+      }
+    }
+    const signature=[deliveryZone?.id,target,sub,...selected.map(x=>x.parts.map(o=>o.p.id).join('+'))].join('|');
+    for(const {parts,total} of selected){
+      const card=document.createElement('button');
+      card.type='button';card.className='upsell-card';
+      const items=[...new Set(parts.map(o=>o.p))];
+      card.dataset.id=items.map(p=>p.id).join(',');
+      const name=items.map(p=>{
+        const qty=parts.filter(o=>o.p===p).length;
+        return (qty>1?qty+' × ':'')+extraName(p);
+      }).join(' + ');
+      card.innerHTML='<div class="suggestion-photos"></div><div class="upsell-name"></div><div class="upsell-price"></div>';
+      for(const p of items){
+        const tile=document.createElement('div'),thumb=thumbStyleAndText(p);
+        tile.className='upsell-thumb';tile.style.cssText=thumb.style;tile.textContent=thumb.text;
+        card.firstChild.append(tile);
+      }
+      card.children[1].textContent=name;
+
+      card.lastChild.innerHTML=money(total)+' <b aria-hidden="true">+</b>';
+      card.setAttribute('aria-label',`Добавить ${name} за ${money(total)}`);
+      card.onclick=()=>{
+        if(!card.isConnected)return;
+        trackAction('recommendation_added',target);
+        addSuggestion(parts);
+      };
+      row.append(card);
+    }
+    container.replaceChildren(header,row);
+    if(oldLeft)row.scrollLeft=oldLeft;
+    if('IntersectionObserver' in window){
+      impressionObserver=new IntersectionObserver(entries=>{
+        if(!entries.some(e=>e.isIntersecting&&e.target===row)||!row.isConnected||!document.body.classList.contains('cart-open')||signature===impressionKey)return;
+        if(trackAction('recommendation_view',target))impressionKey=signature;
+      },{root:document.querySelector('.cart-scroll'),threshold:0.2});
+      impressionObserver.observe(row);
+    }
+  }catch(error){console.warn('Дополнения временно недоступны');picksAvailable=false}
+}
+function extraName(p){
+  return ({'napitok-mors':'Морс','napitok-kompot':'Компот','salat-ovoshnoy':'Овощной салат','tort-kapriz':'Дамский каприз'})[p.id]||cardName(p);
 }
 
 /* ================= ПРОМОКОД ================= */
