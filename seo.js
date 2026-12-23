@@ -95,14 +95,11 @@ module.exports = function setupSeo(app, opts) {
     return { list, cats, by };
   }
 
-  function lastmod() {
-    try { return fs.statSync(productsFile).mtime.toISOString().slice(0, 10); } catch (e) { return new Date().toISOString().slice(0, 10); }
-  }
 
-  function deliveryLine() {
+  function deliveryLine(dish=false) {
     const km = Math.round((opts.farRadiusM ? opts.farRadiusM() : 3000) / 1000);
     const min = opts.minOrder ? opts.minOrder() : 0;
-    return `Доставка по Москве в радиусе ${km} км от нашей кухни, ежедневно с 10:00 до 22:00. Оплата онлайн.` + (min ? ` Минимальный заказ от ${money(min)}, точная сумма зависит от зоны.` : '');
+    return `Доставка ${dish?"у метро Нагорная в Москве":"по Москве"} в радиусе ${km} км от нашей кухни, ежедневно с 10:00 до 22:00. Оплата онлайн.` + (min ? ` Минимальный заказ от ${money(min)}, точная сумма зависит от зоны.` : '');
   }
 
   // ---- Где мы и кого возим (для запросов вроде «заказать хинкал Нагорная») ----
@@ -110,14 +107,57 @@ module.exports = function setupSeo(app, opts) {
   const AREA_SENT = 'у метро Нагорная, в Нагорном районе, Нагатино-Садовниках и ближайших районах юга Москвы';
   // как слово стоит в фразе «заказать … с доставкой»
   const CAT_NOUN = { 'Акции и Наборы': 'наборы', 'Шашлык': 'шашлык', 'Хинкал': 'хинкал', 'Чуду': 'чуду', 'Курзе': 'курзе', 'Узбекские блюда': 'узбекские блюда', 'Выпечка': 'выпечку', 'Супы': 'суп', 'Салаты': 'салат', 'Неаполитанская пицца': 'пиццу', 'Десерты': 'десерт', 'Соусы': 'соусы', 'Напитки': 'напитки' };
-  function faqFor() {
+
+  const titles={
+    'Шашлык':'Шашлык и люля-кебаб с доставкой на Нагорной в Москве',
+    'Хинкал':'Дагестанский хинкал с доставкой на Нагорной в Москве',
+    'Чуду':'Дагестанские чуду с доставкой на Нагорной в Москве',
+    'Неаполитанская пицца':'Неаполитанская пицца с доставкой на Нагорной в Москве',
+    'Акции и Наборы':'Мясные сеты и наборы шашлыка с доставкой на Нагорной',
+    'Курзе':'Дагестанские курзе с доставкой на Нагорной в Москве',
+    'Выпечка':'Хачапури и выпечка с доставкой на Нагорной в Москве',
+    'Узбекские блюда':'Плов и узбекская кухня с доставкой на Нагорной в Москве'
+  };
+  const descriptions={
+    'Шашлык':'Шашлык из баранины и цыплёнка, люля-кебаб и корейка ягнёнка. Готовим на мангале после заказа. Доставка у метро Нагорная в ЮАО Москвы.',
+    'Хинкал':'Закажите аварский, даргинский, лакский или тонкий хинкал с мясом, горячим бульоном и соусом. Дагестанская кухня с доставкой на Нагорной.',
+    'Чуду':'Тонкие дагестанские чуду с говядиной, сыром, зеленью и тыквой. Ботишал и наборы чуду на двоих. Доставка у метро Нагорная в Москве.',
+    'Неаполитанская пицца':'Неаполитанская пицца 30 см на тонком тесте с пышными бортиками. Маргарита, 4 сыра, мясная и другие начинки. Доставка на Нагорной в Москве.',
+    'Акции и Наборы':'Мясные сеты на двоих, ассорти с мангала на компанию и наборы дагестанских чуду. Выберите готовый ужин с доставкой у метро Нагорная.'
+  };
+  // Список проверенных разделов после анализа переходов, например shashlyk,pizza.
+  const approved=new Set((process.env.SEO_TITLE_SLUGS||'').split(',').map(s=>s.trim()));
+  function autoDescription(noun,available,from){
+    const start=`Заказать ${noun} с доставкой у метро Нагорная в Москве.`;
+    if(!available.length)return start.replace('Заказать '+noun,'Раздел «'+noun+'»')+' Сейчас нет доступных блюд.';
+    const end=(from?' От '+money(from)+'.':'')+' Оплата онлайн.';
+    const names=[];
+    for(const p of available.slice(0,4)){
+      const line=start+' В меню: '+[...names,p.name].join(', ')+'.'+end;
+      if(line.length<=158)names.push(p.name);
+    }
+    return start+(names.length?' В меню: '+names.join(', ')+'.':'')+end;
+  }
+  function faqFor(){
+    const {zones,giftFrom}=opts.deliveryRules;
+    const km=zones.at(-1).radius/1000;
+    const band=(z,i)=>(i?'Свыше '+zones[i-1].radius/1000+' до ':'До ')+z.radius/1000+' км';
+    const fees=zones.map((z,i)=>`${band(z,i)} — ${money(z.fee)}, бесплатно от ${money(z.freeFrom)}.`).join(' ');
+    const minimums=zones.map((z,i)=>`${band(z,i)} — ${money(z.minimum)}.`).join(' ');
+    const methods=opts.paymentMethods().map(m=>({bank_card:'банковская карта',sbp:'СБП',sberbank:'SberPay'})[m]).filter(Boolean);
     return [
-      ['Куда вы доставляете?', 'В пределах 3 км от кухни на Электролитном проезде. Нажмите «Проверить адрес» и отметьте дом на карте, чтобы узнать свою зону.'],
-      ['Сколько стоит доставка?', 'До 1 км — 100 ₽, бесплатно от 1 500 ₽. Свыше 1 до 2 км — 150 ₽, бесплатно от 2 000 ₽. Свыше 2 до 3 км — 250 ₽, бесплатно от 2 500 ₽. От 3 000 ₽ дарим чуду.'],
-      ['Какая минимальная сумма заказа?', 'До 1 км — 1 000 ₽, свыше 1 до 2 км — 1 300 ₽, свыше 2 до 3 км — 1 500 ₽. Учитываем только стоимость блюд.'],
-      ['Как можно оплатить заказ?', 'Онлайн банковской картой на сайте. Перед оплатой в корзине увидите итоговую сумму с доставкой.'],
+      ['Куда вы доставляете?', `В пределах ${km} км от кухни на Электролитном проезде. Нажмите «Указать адрес доставки» и отметьте дом на карте, чтобы узнать свою зону.`],
+      ['Сколько стоит доставка?',fees+(giftFrom?` От ${money(giftFrom)} за блюда дарим чуду.`:'')],
+      ['Какая минимальная сумма заказа?',minimums+' Учитываем только стоимость блюд.'],
+      ['Как можно оплатить заказ?', 'Онлайн через ЮKassa. '+(methods.length?'Доступны следующие способы оплаты: '+methods.join(', ')+'. ':'Доступные способы появятся при оплате. ')+'Перед оплатой в корзине увидите итоговую сумму с доставкой.'],
       ['В какое время вы работаете?', 'Ежедневно с 10:00 до 22:00 по московскому времени.'],
     ];
+  }
+  function sourceParams(req){
+    const src=new URLSearchParams((req.originalUrl||'').split('?')[1]||'');
+    const out=new URLSearchParams();
+    for(const [k,v] of src)if(/^(utm_[a-z0-9_]+|yclid|gclid|gbraid|wbraid|ysclid|yadclid|ymclid|_openstat|from|openstat|fbclid|msclkid)$/i.test(k))out.append(k,v);
+    return out.toString();
   }
 
   const homeTitle = 'Дачная Беседка — доставка шашлыка, хинкала, чуду, пиццы | Нагорная';
@@ -167,10 +207,10 @@ module.exports = function setupSeo(app, opts) {
         logo: SITE + '/images/logo.png',
         telephone: PHONE,
         description: homeDesc,
-        servesCuisine: ['Кавказская кухня', 'Узбекская кухня', 'Пицца'],
+        servesCuisine: ['Кавказская кухня', 'Дагестанская кухня', 'Узбекская кухня', 'Пицца'],
         priceRange: '₽₽',
-        address: { '@type': 'PostalAddress', streetAddress: 'Электролитный проезд, 10, стр. 11', addressLocality: 'Москва', addressCountry: 'RU' },
-        geo: { '@type': 'GeoCoordinates', latitude: 55.673030, longitude: 37.614196 },
+        address: { '@type': 'PostalAddress', streetAddress: 'Электролитный проезд', addressLocality: 'Москва', addressCountry: 'RU' },
+        geo: { '@type': 'GeoCoordinates', latitude: 55.673025, longitude: 37.614381 },
         areaServed: [
           { '@type': 'GeoCircle', geoMidpoint: { '@type': 'GeoCoordinates', latitude: 55.673030, longitude: 37.614196 }, geoRadius: opts.farRadiusM ? opts.farRadiusM() : 3000 },
           { '@type': 'AdministrativeArea', name: 'Нагорный район, Москва' },
@@ -202,12 +242,11 @@ module.exports = function setupSeo(app, opts) {
       nav = '<span class="fm-title">Меню:</span> ' + cats.map((c) => `<a href="/menu/${catSlug(c)}">${esc((CAT_SEO[c] || {}).h1 || c)}</a>`).join(' · ');
     } catch (e) { /* без списка ссылок тоже работает */ }
     const head = headBlock({ title: homeTitle, desc: homeDesc, url: SITE + '/', image: cover, extra: verificationTags() }) +
-      '\n<meta name="googlebot" content="max-image-preview:none" />' +
       '\n' + ld(restaurantLd()) +
       '\n<style>.footer-menu{max-width:980px;margin:0 auto 14px;padding:0 16px;font-size:13px;line-height:1.9;text-align:center}.footer-menu a{color:inherit;opacity:.75;text-decoration:none;white-space:nowrap}.footer-menu a:hover{opacity:1;text-decoration:underline}.footer-menu .fm-title{opacity:.6}</style>';
     html = html.replace(/<title>[\s\S]*?<\/title>/, head);
     // Текст про доставку внизу главной (для поиска по районам и метро)
-    const homeAbout = `<section class="home-about" style="max-width:980px;margin:28px auto 8px;padding:0 16px;font-size:14px;line-height:1.6;color:#5b5850"><h2 style="font-size:18px;margin:0 0 8px;color:inherit">Доставка еды на Нагорной и в южных районах Москвы</h2><p style="margin:0 0 8px">«${esc(BRAND)}» — кулинарная лавка на Электролитном проезде у метро Нагорная. Готовим шашлык и люля-кебаб, дагестанские чуду, хинкал, курзе, узбекскую кухню и неаполитанскую пиццу и привозим заказы ${esc(AREA_SENT)}.</p><p style="margin:0">${esc(deliveryLine())} Проверьте адрес на карте при оформлении.</p></section>`;
+    const homeAbout = `<section class="home-about" style="max-width:980px;margin:28px auto 8px;padding:0 16px;font-size:14px;line-height:1.6;color:#5b5850"><h1 style="font-size:18px;margin:0 0 8px;color:inherit">Доставка еды на Нагорной и в южных районах Москвы</h1><p style="margin:0 0 8px">«${esc(BRAND)}» — кулинарная лавка на Электролитном проезде у метро Нагорная. Готовим шашлык и люля-кебаб, дагестанские чуду, хинкал, курзе, узбекскую кухню и неаполитанскую пиццу и привозим заказы ${esc(AREA_SENT)}.</p><p style="margin:0">${esc(deliveryLine())} Проверьте адрес на карте при оформлении.</p></section>`;
     html = html.replace('<footer class="footer">', homeAbout + '\n<footer class="footer">');
     html = html.replace('<!--SEO_NAV-->', nav);
     return html;
@@ -376,12 +415,13 @@ ${body}
       if (!name) return notFound(res);
       const items = by[name];
       const seo = CAT_SEO[name] || { h1: name, title: `${name} с доставкой в Москве`, lead: '' };
-      const prices = items.map(priceOf).filter((n) => n !== null);
+      const available = items.filter(p=>!p.stop);
+      const prices=available.flatMap(p=>p.variants?.length?p.variants.map(v=>v.price):[p.price]).filter(n=>Number.isFinite(n)&&n>0);
       const from = prices.length ? Math.min(...prices) : null;
       const url = `${SITE}/menu/${catSlug(name)}`;
-      const names = items.slice(0, 4).map((p) => p.name).join(', ');
+      const names = available.slice(0, 4).map((p) => p.name).join(', ');
       const noun = CAT_NOUN[name] || name.toLowerCase();
-      const desc = cut(`Заказать ${noun} с доставкой у метро Нагорная и в Нагатино-Садовниках. ${seo.lead || ''} В меню: ${names}${items.length > 4 ? ' и другое' : ''}.` + (from ? ` От ${money(from)}.` : '') + ' Оплата онлайн.', 158);
+      const desc = descriptions[name] || autoDescription(noun,available,from);
       const faq = faqFor();
       const jsonld = [
         { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
@@ -389,7 +429,7 @@ ${body}
           { '@type': 'ListItem', position: 2, name, item: url }] },
         { '@context': 'https://schema.org', '@type': 'ItemList', name: seo.h1, itemListElement: items.map((p, i) => ({ '@type': 'ListItem', position: i + 1, url: `${SITE}/dish/${p.id}`, name: p.name })) },
       ];
-      const geoTitle = `Заказать ${noun} с доставкой на Нагорной и в ЮАО Москвы`;
+      const geoTitle = (approved.has(catSlug(name)) && titles[name]) || `Заказать ${noun} с доставкой на Нагорной и в ЮАО Москвы`;
       const title = (geoTitle + ' | ' + BRAND).length <= 70 ? geoTitle + ' | ' + BRAND : cut(geoTitle, 70);
       jsonld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) });
       const head = headBlock({ title, desc, url, image: ogImage(items.find(hasImg) || {}), extra: verificationTags() }) +
@@ -399,7 +439,7 @@ ${body}
 <a class="back" href="/"><span aria-hidden="true">⌂</span> На главную</a>
 <h1>${esc(seo.h1)}</h1>
 ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
-<div class="delivery-quick"><span id="delivery-hint">Доставка от 100 ₽ · Заказ от 1 000 ₽</span><button type="button" id="check-address" disabled>Проверить адрес</button></div>
+<div class="delivery-quick"><span id="delivery-hint">Доставка от ${money(Math.min(...opts.deliveryRules.zones.map(z=>z.fee)))} · Заказ от ${money(Math.min(...opts.deliveryRules.zones.map(z=>z.minimum)))}</span><button type="button" id="check-address" disabled>Указать адрес доставки</button></div>
 </section>`;
       const others = cats.filter(c => c !== name && by[c].some(p => !p.stop));
       const faqHtml = `<h2>Вопросы о доставке</h2>${faq.map(([q,a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}`;
@@ -408,7 +448,7 @@ ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
 <h2>Другие разделы меню</h2><nav aria-label="Другие разделы">${others.map(c => `<a href="/menu/${catSlug(c)}">${esc(CAT_SEO[c]?.h1 || c)}</a>`).join('')}</nav>
 <h2>${pizza ? 'Доставка неаполитанской пиццы у метро «Нагорная»' : esc(seo.h1) + ' у метро «Нагорная»'}</h2>
 <p>${esc(seo.about || names)}</p>
-${pizza ? '<p>Наша кухня находится на Электролитном проезде рядом с метро «Нагорная». Доставляем заказы в радиусе 3 км, включая часть Нагорного района и Нагатино-Садовников.</p>' : ''}
+${pizza ? '<p>Наша кухня находится на Электролитном проезде рядом с метро «Нагорная». Доставляем заказы в радиусе ' + opts.farRadiusM()/1000 + ' км, включая часть Нагорного района и Нагатино-Садовников.</p>' : ''}
 ${faqHtml}</section>`;
       const fallback = `<noscript><ul>${items.map((p) => `<li><a href="/dish/${esc(p.id)}">${esc(p.name)}</a>${priceOf(p) !== null ? ' — ' + (p.type === 'variant' ? 'от ' : '') + money(priceOf(p)) : ''}${p.description ? '. ' + esc(p.description) : ''}</li>`).join('')}</ul></noscript>`;
 
@@ -435,12 +475,12 @@ ${faqHtml}</section>`;
       const seo = CAT_SEO[p.category] || {};
       const lower = String(p.category).toLowerCase();
       const text = (p.description && p.description.trim()) ||
-        `${p.name} — ${lower} с доставкой по Москве.` + (p.weight ? ` Вес: ${p.weight}.` : '') + ' Готовим в «Дачной Беседке» и привозим на дом.';
+        `${p.name} — ${lower} с доставкой у метро Нагорная в Москве.` + (p.weight ? ` Вес: ${p.weight}.` : '') + ' Готовим в «Дачной Беседке» и привозим на дом.';
       const lead = `${p.name}` + (p.weight ? `, ${p.weight}` : '') + (pr !== null ? ` — ${p.type === 'variant' ? 'от ' : ''}${money(pr)}` : '') + '.';
-      const tail = ' Доставка по Москве.';
-      let descBody = cut(text, Math.max(40, 158 - lead.length - tail.length - 2));
-      if (!/[.!?…]$/.test(descBody)) descBody += '.';
-      const desc = lead + ' ' + descBody + tail;
+      const tail = ' Доставка у метро Нагорная в Москве.';
+      let descBody = p.description?.trim()?cut(text, Math.max(40, 158 - lead.length - tail.length - 2)):'';
+      if (descBody && !/[.!?…]$/.test(descBody)) descBody += '.';
+      const desc = lead + (descBody?' '+descBody:'') + tail;
       const avail = p.stop ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock';
       const mkOffer = (name, price) => ({ '@type': 'Offer', ...(name ? { name } : {}), url, priceCurrency: 'RUB', price: String(price), availability: avail, itemCondition: 'https://schema.org/NewCondition' });
       let offers = null;
@@ -463,7 +503,8 @@ ${faqHtml}</section>`;
         : `<div class="price">${p.oldPrice && p.oldPrice > pr ? `<span class="old">${money(p.oldPrice)}</span>` : ''}${p.type === 'variant' ? 'от ' : ''}${money(pr)}</div>`;
       const same = (by[p.category] || []).filter((x) => x.id !== p.id).slice(0, 6);
       const more = same.length ? `<h2 class="more">Ещё из раздела «${esc(p.category)}»</h2><div class="grid">${same.map((x) => cardHtml(x, false)).join('')}</div>` : '';
-      const orderHref = `/?dish=${encodeURIComponent(p.id)}`;
+      const source = sourceParams(req);
+      const orderHref = `/?dish=${encodeURIComponent(p.id)}`+(source?'&'+source:'');
       const canOrder = !p.stop && pr !== null;
       const body = `<a class="back" href="/menu/${catSlug(p.category)}"><span class="bi" aria-hidden="true">‹</span>${esc(p.category)}</a><a class="back" href="/"><span class="bi" aria-hidden="true">⌂</span>На главную</a>
 <div class="dish${hasImg(p) ? '' : ' nophoto'}">
@@ -473,12 +514,12 @@ ${hasImg(p) ? `<div class="dimg">${imgTag(p)}</div>` : ''}
 ${p.weight ? `<p class="w">${esc(p.weight)}</p>` : ''}
 ${priceHtml}${variantsHtml}
 <p class="dtext">${esc(text)}</p>${optionsHtml}
-${p.stop ? '<p class="note"><strong>Сейчас нет в наличии.</strong> Загляните позже.</p>' : (canOrder ? `<p><a class="pbtn o" href="${orderHref}" rel="nofollow">Заказать</a></p>` : '<p><a class="pbtn o" href="/">Перейти в меню</a></p>')}
-<p class="note">${esc(deliveryLine())}</p>
+${p.stop ? '<p class="note"><strong>Сейчас нет в наличии.</strong> Загляните позже.</p>' : (canOrder ? `<p><a class="pbtn o" href="${esc(orderHref)}" rel="nofollow">Заказать</a></p>` : '<p><a class="pbtn o" href="/">Перейти в меню</a></p>')}
+<p class="note">${esc(deliveryLine(true))}</p>
 </div></div>
 ${more}`;
       const sticky = canOrder ? { href: orderHref, label: `Заказать — ${p.type === 'variant' ? 'от ' : ''}${money(pr)}` } : { href: '/', label: 'Перейти к заказу →' };
-      res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
+      res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': source?'private, no-store':'public, max-age=300' })
         .send(page({ title: (`${p.name} — заказать с доставкой на Нагорной | ${BRAND}`.length <= 70 ? `${p.name} — заказать с доставкой на Нагорной | ${BRAND}` : cut(`${p.name} — заказать с доставкой на Нагорной`, 70)), desc, url, image: ogImage(p), type: 'product', body, jsonld, sticky }));
     } catch (e) { console.error('SEO блюдо:', e.message); res.status(500).send('Ошибка'); }
   });
@@ -487,11 +528,10 @@ ${more}`;
   app.get('/sitemap.xml', async (req, res) => {
     try {
       const { list, cats } = await catalog();
-      const d = lastmod();
       const urls = [SITE + '/', ...cats.map((c) => `${SITE}/menu/${catSlug(c)}`), ...list.map((p) => `${SITE}/dish/${p.id}`),
         SITE + '/legal/offer.html', SITE + '/legal/privacy-policy.html', SITE + '/legal/consent.html'];
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-        urls.map((u) => `  <url><loc>${esc(u)}</loc><lastmod>${d}</lastmod></url>`).join('\n') + '\n</urlset>\n';
+        urls.map((u) => `  <url><loc>${esc(u)}</loc></url>`).join('\n') + '\n</urlset>\n';
       res.set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }).send(xml);
     } catch (e) { console.error('SEO sitemap:', e.message); res.status(500).send('Ошибка'); }
   });
