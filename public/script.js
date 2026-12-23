@@ -192,7 +192,7 @@ function openDishFromLink() {
   try { id = new URLSearchParams(location.search).get('dish'); } catch (e) {}
   if (!id) return;
   const p = products.find((x) => x.id === id);
-  try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+  try { const url = new URL(location.href); url.searchParams.delete('dish'); history.replaceState(history.state, '', url.href); } catch (e) {}
   if (p) openDetailFor(p);
 }
 
