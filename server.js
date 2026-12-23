@@ -113,6 +113,8 @@ require('./seo')(app, {
   publicDir: path.join(__dirname, 'public'),
   productsFile: path.join(__dirname, 'products.json'),
   loadCatalog: () => loadCatalog(),
+  deliveryRules,
+  paymentMethods: () => Date.now()<nextCheck ? methodList : [],
   minOrder: () => deliveryRules.zones[0].minimum,
   farRadiusM: () => deliveryRules.zones.at(-1).radius,
 });
